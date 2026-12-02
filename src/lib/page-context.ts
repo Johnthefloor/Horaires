@@ -13,3 +13,18 @@ export async function requireSchedulerPage(restaurantId: string) {
   const restaurant = await db.restaurant.findUniqueOrThrow({ where: { id: restaurantId } });
   return { user, ctx, restaurant };
 }
+
+/** Restaurants où l'utilisateur travaille (accès direct), avec leur contexte. */
+export async function myWorkContexts(userId: string) {
+  const access = await db.restaurantAccess.findMany({
+    where: { active: true, membership: { userId } },
+    include: { restaurant: true },
+    orderBy: { restaurant: { name: "asc" } },
+  });
+  const out = [];
+  for (const a of access) {
+    const ctx = await loadRestaurantContext(userId, a.restaurantId);
+    if (ctx?.accessId) out.push({ ctx, restaurant: a.restaurant });
+  }
+  return out;
+}

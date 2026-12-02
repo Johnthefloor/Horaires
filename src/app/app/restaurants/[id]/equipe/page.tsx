@@ -1,10 +1,13 @@
+import Link from "next/link";
+import { CopyLink } from "@/components/CopyLink";
 import { Flash, one, type SearchParams } from "@/components/Flash";
+import { installQrSvg, installUrl } from "@/lib/qr";
 import { listPendingInvitations } from "@/lib/invitations";
 import { requireSchedulerPage } from "@/lib/page-context";
 import { canManageRestaurant, isOwner } from "@/lib/permissions";
 import { formatPhone } from "@/lib/phone";
 import { getRestaurantStructure, listTeam } from "@/lib/restaurants";
-import { inviteMember, saveMember } from "../actions";
+import { inviteMember, reactivateMember, removeInvitation, saveInvitation, saveMember, saveMemberContact } from "../actions";
 
 const ROLE_LABEL = { MANAGER: "Gérant", SECTION_LEAD: "Responsable de section", EMPLOYEE: "Employé" } as const;
 
@@ -16,7 +19,10 @@ export default async function EquipePage({ params, searchParams }: { params: Pro
   const { id } = await params;
   const sp = await searchParams;
   const { ctx } = await requireSchedulerPage(id);
-  const [team, structure, pending] = await Promise.all([listTeam(ctx), getRestaurantStructure(ctx), listPendingInvitations(ctx)]);
+  const [allTeam, structure, pending, qr] = await Promise.all([listTeam(ctx), getRestaurantStructure(ctx), listPendingInvitations(ctx), installQrSvg()]);
+  // Les personnes retirées restent dans la liste (rien n'est effacé), après les membres actifs.
+  const team = [...allTeam.filter((m) => m.active), ...allTeam.filter((m) => !m.active)];
+  const install = installUrl();
   const full = canManageRestaurant(ctx);
   const manageable = structure.sections.filter((s) => s.canManage);
   const roleOptions = isOwner(ctx)
@@ -29,6 +35,19 @@ export default async function EquipePage({ params, searchParams }: { params: Pro
     <div className="stack">
       <Flash ok={one(sp.ok)} erreur={one(sp.erreur)} />
 
+      <section className="card install-card">
+        <div className="install-qr" aria-label="Code QR vers la page d'installation" dangerouslySetInnerHTML={{ __html: qr }} />
+        <div className="stack">
+          <h2>Installer l'app sur les cellulaires</h2>
+          <p className="muted">Les employés balaient ce code ou ouvrent le lien : la page les guide pour ajouter l'app à leur écran d'accueil (iPhone et Android). Après une invitation, elle s'affiche aussi d'elle-même.</p>
+          <div className="copy-row">
+            <code>{install}</code>
+            <CopyLink url={install} />
+            <Link className="btn secondary small" href="/installer/affiche" target="_blank">Affiche à imprimer</Link>
+          </div>
+        </div>
+      </section>
+
       <div className="table-wrap">
         <table>
           <thead>
@@ -40,7 +59,7 @@ export default async function EquipePage({ params, searchParams }: { params: Pro
             )}
             {team.map((m) => (
               <tr key={m.accessId} style={m.active ? undefined : { opacity: 0.55 }}>
-                <td><strong>{m.name}</strong>{!m.active && <> <span className="chip">Inactif</span></>}</td>
+                <td><strong>{m.name}</strong>{!m.active && <> <span className="chip">Retiré</span></>}</td>
                 <td>
                   {ROLE_LABEL[m.role]}
                   {m.managedSections.length > 0 && <div className="hint">{m.managedSections.map((s) => s.name).join(", ")}</div>}
@@ -55,6 +74,13 @@ export default async function EquipePage({ params, searchParams }: { params: Pro
                 <td className="hint">{m.email}{m.email && m.phone ? <br /> : null}{m.phone ? formatPhone(m.phone) : null}</td>
                 <td>{m.hourlyRateCents != null ? `${money(m.hourlyRateCents)} $` : ""}</td>
                 <td>
+                  {m.canEdit && !m.active && (
+                    <form action={reactivateMember} style={{ marginBottom: 6 }}>
+                      <input type="hidden" name="restaurantId" value={id} />
+                      <input type="hidden" name="accessId" value={m.accessId} />
+                      <button className="btn secondary small" type="submit">Réactiver</button>
+                    </form>
+                  )}
                   {m.canEdit && (
                     <details>
                       <summary>Modifier</summary>
@@ -72,8 +98,21 @@ export default async function EquipePage({ params, searchParams }: { params: Pro
                         </fieldset>
                         <label>Taux horaire ($)<input type="text" name="hourlyRate" inputMode="decimal" defaultValue={money(m.hourlyRateCents)} /></label>
                         <label className="inline"><input type="checkbox" name="active" defaultChecked={m.active} /> Actif</label>
+                        <p className="hint">Décochez pour retirer la personne de l'équipe. Rien n'est effacé : son historique reste et vous pourrez la réactiver.</p>
                         <button className="btn small" type="submit">Enregistrer</button>
                       </form>
+                      {(isOwner(ctx) || (full && m.role !== "MANAGER") || m.role === "EMPLOYEE") && (
+                        <form action={saveMemberContact} className="stack" style={{ marginTop: 12, minWidth: 240, borderTop: "1px solid var(--line)", paddingTop: 12 }}>
+                          <input type="hidden" name="restaurantId" value={id} />
+                          <input type="hidden" name="accessId" value={m.accessId} />
+                          <strong>Coordonnées</strong>
+                          <label>Nom<input type="text" name="name" defaultValue={m.name} required /></label>
+                          <label>Courriel<input type="email" name="email" defaultValue={m.email ?? ""} autoComplete="off" /></label>
+                          <label>Cellulaire<input type="tel" name="phone" defaultValue={m.phone ? formatPhone(m.phone) : ""} autoComplete="off" /></label>
+                          <p className="hint">La personne est avertie à son ancienne adresse si vous la changez.</p>
+                          <button className="btn secondary small" type="submit">Corriger les coordonnées</button>
+                        </form>
+                      )}
                     </details>
                   )}
                 </td>
@@ -88,11 +127,45 @@ export default async function EquipePage({ params, searchParams }: { params: Pro
           <h2>Invitations en attente</h2>
           <ul className="list">
             {pending.map((inv) => (
-              <li key={inv.id} className="row">
-                <strong>{inv.name}</strong>
-                <span className="muted">{ROLE_LABEL[inv.role]} · {inv.email ?? (inv.phone ? formatPhone(inv.phone) : "")}</span>
-                <span className="spacer" />
-                <span className="hint">Expire le {inv.expiresAt.toLocaleDateString("fr-CA")}</span>
+              <li key={inv.id} className="stack" style={{ gap: 6 }}>
+                <div className="row">
+                  <strong>{inv.name}</strong>
+                  <span className="muted">{ROLE_LABEL[inv.role]} · {[inv.email, inv.phone ? formatPhone(inv.phone) : null].filter(Boolean).join(" · ")}</span>
+                  <span className="spacer" />
+                  {inv.expiresAt < new Date() ? <span className="chip">Expirée</span> : <span className="hint">Expire le {inv.expiresAt.toLocaleDateString("fr-CA")}</span>}
+                </div>
+                <details>
+                  <summary>Corriger ou renvoyer</summary>
+                  <form action={saveInvitation} className="stack" style={{ marginTop: 8, maxWidth: 520 }}>
+                    <input type="hidden" name="restaurantId" value={id} />
+                    <input type="hidden" name="invitationId" value={inv.id} />
+                    <div className="grid-2">
+                      <label>Nom<input type="text" name="name" defaultValue={inv.name} required /></label>
+                      <label>Taux horaire ($)<input type="text" name="hourlyRate" inputMode="decimal" defaultValue={money(inv.hourlyRateCents)} /></label>
+                      <label>Courriel<input type="email" name="email" defaultValue={inv.email ?? ""} autoComplete="off" /></label>
+                      <label>Cellulaire<input type="tel" name="phone" defaultValue={inv.phone ? formatPhone(inv.phone) : ""} autoComplete="off" /></label>
+                    </div>
+                    <fieldset>
+                      <legend>Postes</legend>
+                      <div className="row">
+                        {manageable.map((s) => s.positions.filter((p) => !p.archived).map((p) => (
+                          <label key={p.id} className="inline">
+                            <input type="checkbox" name="positionIds" value={p.id} defaultChecked={inv.positionIds.includes(p.id)} /> {p.name}
+                          </label>
+                        )))}
+                      </div>
+                    </fieldset>
+                    <p className="hint">Un nouveau lien part à la bonne adresse. L'ancien lien ne fonctionne plus.</p>
+                    <div className="row">
+                      <button className="btn small" type="submit">Corriger et renvoyer</button>
+                    </div>
+                  </form>
+                  <form action={removeInvitation} style={{ marginTop: 8 }}>
+                    <input type="hidden" name="restaurantId" value={id} />
+                    <input type="hidden" name="invitationId" value={inv.id} />
+                    <button className="btn secondary small" type="submit">Annuler l'invitation</button>
+                  </form>
+                </details>
               </li>
             ))}
           </ul>

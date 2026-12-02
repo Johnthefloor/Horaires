@@ -7,6 +7,7 @@ import { sendEmail, sendSms } from "./messaging";
 import { normalizePhone } from "./phone";
 import { ForbiddenError, canInvite, type RestaurantContext } from "./permissions";
 import { ValidationError } from "./restaurants";
+import { audit } from "./audit";
 
 const INVITE_DAYS = 14;
 
@@ -76,6 +77,8 @@ export async function createInvitation(ctx: RestaurantContext, input: Invitation
   const text = `${inviter.name} vous invite à rejoindre l'horaire de ${restaurant.name}. Ouvrez ce lien pour créer votre accès : ${url}`;
   if (email) await sendEmail({ to: email, subject: `Invitation : horaire de ${restaurant.name}`, text });
   if (phone) await sendSms({ to: phone, body: text });
+  const roleWord = { MANAGER: "gérant", SECTION_LEAD: "responsable de section", EMPLOYEE: "employé" }[input.role];
+  await audit(ctx, "team.invite", `a invité ${name} comme ${roleWord}`, { email, phone, role: input.role, positions: positions.map((p) => p.name) });
   return { invitation, url };
 }
 
@@ -155,7 +158,47 @@ export async function acceptInvitation(token: string, input: { password?: string
 
 export async function listPendingInvitations(ctx: RestaurantContext) {
   return db.invitation.findMany({
-    where: { restaurantId: ctx.restaurantId, acceptedAt: null, expiresAt: { gt: new Date() } },
+    where: { restaurantId: ctx.restaurantId, acceptedAt: null }, // les expirées aussi, pour pouvoir les renvoyer
     orderBy: { createdAt: "desc" },
   });
+}
+
+async function pendingInvitationFor(ctx: RestaurantContext, invitationId: string) {
+  const inv = await db.invitation.findFirst({ where: { id: invitationId, restaurantId: ctx.restaurantId, acceptedAt: null } });
+  if (!inv) throw new ValidationError("Cette invitation a déjà été acceptée ou n'existe plus.");
+  const positions = await db.position.findMany({ where: { id: { in: inv.positionIds } }, select: { sectionId: true } });
+  if (!canInvite(ctx, inv.role, [...new Set([...inv.sectionIds, ...positions.map((p) => p.sectionId)])])) {
+    throw new ForbiddenError("Vous ne pouvez pas modifier cette invitation.");
+  }
+  return inv;
+}
+
+/**
+ * Corrige une invitation pas encore acceptée (nom, courriel, cellulaire, postes, taux) et la renvoie.
+ * L'ancien lien cesse de fonctionner : un nouveau part à la bonne adresse.
+ */
+export async function updateInvitation(
+  ctx: RestaurantContext,
+  invitationId: string,
+  input: { name: string; email?: string; phone?: string; positionIds?: string[]; hourlyRateCents?: number | null },
+) {
+  const old = await pendingInvitationFor(ctx, invitationId);
+  const { invitation, url } = await createInvitation(ctx, {
+    name: input.name,
+    email: input.email,
+    phone: input.phone,
+    role: old.role,
+    sectionIds: old.sectionIds,
+    positionIds: input.positionIds ?? old.positionIds,
+    hourlyRateCents: input.hourlyRateCents === undefined ? old.hourlyRateCents : input.hourlyRateCents,
+  });
+  await db.invitation.delete({ where: { id: old.id } });
+  return { invitation, url };
+}
+
+/** Annule une invitation en attente : son lien ne fonctionne plus. */
+export async function cancelInvitation(ctx: RestaurantContext, invitationId: string) {
+  const inv = await pendingInvitationFor(ctx, invitationId);
+  await db.invitation.delete({ where: { id: inv.id } });
+  await audit(ctx, "team.invite.cancel", `a annulé l'invitation de ${inv.name}`, { email: inv.email, phone: inv.phone });
 }

@@ -17,8 +17,8 @@ export function userMessage(e: unknown): string | null {
 export async function runAndRedirect(path: string, okMessage: string, fn: () => Promise<unknown>): Promise<never> {
   let target: string;
   try {
-    await fn();
-    target = withParam(path, "ok", okMessage);
+    const result = await fn();
+    target = withParam(path, "ok", typeof result === "string" ? result : okMessage);
   } catch (e) {
     const msg = userMessage(e);
     if (!msg) console.error(e);

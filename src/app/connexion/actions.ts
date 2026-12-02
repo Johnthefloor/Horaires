@@ -22,7 +22,7 @@ export async function loginWithPassword(form: FormData) {
     const msg = e instanceof AuthError ? e.message : "Une erreur est survenue.";
     redirect(withParam("/connexion", "erreur", msg));
   }
-  redirect(next);
+  redirect(next === "/app" ? "/app/horaire" : next);
 }
 
 export async function sendCode(form: FormData) {
@@ -41,5 +41,5 @@ export async function loginWithCode(form: FormData) {
     const msg = e instanceof AuthError ? e.message : "Une erreur est survenue.";
     redirect(withParam(`/connexion?mode=code&tel=${encodeURIComponent(phone)}`, "erreur", msg));
   }
-  redirect("/app");
+  redirect("/app/horaire");
 }

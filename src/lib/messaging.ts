@@ -1,5 +1,7 @@
+import nodemailer from "nodemailer";
+
 /**
- * Envoi de courriels (Resend) et de textos (Twilio).
+ * Envoi de courriels (Brevo, Resend ou SMTP) et de textos (Twilio).
  * Sans clés configurées, le message est écrit dans les journaux du serveur :
  * pratique en développement et pour l'essai.
  */
@@ -13,7 +15,53 @@ type Outbox = { emails: OutgoingEmail[]; sms: OutgoingSms[] };
 const globalOutbox = globalThis as unknown as { __outbox?: Outbox };
 export const outbox: Outbox = (globalOutbox.__outbox ??= { emails: [], sms: [] });
 
+let smtp: ReturnType<typeof nodemailer.createTransport> | null = null;
+
+function smtpTransport() {
+  if (!smtp) {
+    const port = Number(process.env.SMTP_PORT || 465);
+    smtp = nodemailer.createTransport({
+      host: process.env.SMTP_HOST,
+      port,
+      secure: port === 465,
+      auth: { user: process.env.SMTP_USER, pass: process.env.SMTP_PASSWORD },
+    });
+  }
+  return smtp;
+}
+
+/** « Nom <adresse> » -> { name, email } */
+export function parseSender(from: string): { name?: string; email: string } {
+  const m = from.match(/^\s*(.*?)\s*<([^>]+)>\s*$/);
+  return m ? { name: m[1] || undefined, email: m[2].trim() } : { email: from.trim() };
+}
+
 export async function sendEmail(msg: OutgoingEmail): Promise<void> {
+  const brevo = process.env.BREVO_API_KEY;
+  if (brevo && process.env.NODE_ENV !== "test") {
+    const res = await fetch("https://api.brevo.com/v3/smtp/email", {
+      method: "POST",
+      headers: { "api-key": brevo, "Content-Type": "application/json", Accept: "application/json" },
+      body: JSON.stringify({
+        sender: parseSender(process.env.EMAIL_FROM || ""),
+        to: [{ email: msg.to }],
+        subject: msg.subject,
+        textContent: msg.text,
+      }),
+    });
+    if (!res.ok) throw new Error(`Échec d'envoi du courriel (${res.status})`);
+    return;
+  }
+  if (process.env.SMTP_HOST && process.env.SMTP_USER && process.env.NODE_ENV !== "test") {
+    const user = process.env.SMTP_USER;
+    await smtpTransport().sendMail({
+      from: process.env.EMAIL_FROM || `Brigade <${user}>`,
+      to: msg.to,
+      subject: msg.subject,
+      text: msg.text,
+    });
+    return;
+  }
   const key = process.env.RESEND_API_KEY;
   if (!key || process.env.NODE_ENV === "test") {
     outbox.emails.push(msg);
@@ -24,7 +72,7 @@ export async function sendEmail(msg: OutgoingEmail): Promise<void> {
     method: "POST",
     headers: { Authorization: `Bearer ${key}`, "Content-Type": "application/json" },
     body: JSON.stringify({
-      from: process.env.EMAIL_FROM ?? "Horaires <onboarding@resend.dev>",
+      from: process.env.EMAIL_FROM ?? "Brigade <onboarding@resend.dev>",
       to: [msg.to],
       subject: msg.subject,
       text: msg.text,

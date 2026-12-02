@@ -9,6 +9,8 @@ export type RestaurantContext = {
   orgRole: OrgRole;
   /** null si l'utilisateur n'a pas d'accès direct au restaurant (ex. propriétaire). */
   role: RestaurantRole | null;
+  /** Accès de l'utilisateur à ce restaurant (null pour un propriétaire sans accès direct). */
+  accessId: string | null;
   managedSectionIds: string[];
 };
 
@@ -85,6 +87,7 @@ export async function loadRestaurantContext(userId: string, restaurantId: string
     restaurantId,
     orgRole: membership.role,
     role: access?.role ?? null,
+    accessId: access?.id ?? null,
     managedSectionIds: access?.managedSections.map((m) => m.sectionId) ?? [],
   };
 }

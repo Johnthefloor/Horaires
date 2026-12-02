@@ -1,4 +1,5 @@
 import Link from "next/link";
+import { Brand } from "@/components/Brand";
 import { Flash, one, type SearchParams } from "@/components/Flash";
 import { findPendingInvitation } from "@/lib/invitations";
 import { currentUser } from "@/lib/session";
@@ -31,7 +32,7 @@ export default async function InvitationPage({
   return (
     <main className="page narrow">
       <div className="stack">
-        <div className="brand"><span className="brand-mark">H</span>Horaires</div>
+        <div className="brand"><Brand /></div>
         <h1>Bonjour {invitation.name}</h1>
         <p>
           Vous êtes invité à rejoindre <strong>{invitation.restaurant.name}</strong> comme {ROLE_LABEL[invitation.role]}.

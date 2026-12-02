@@ -39,16 +39,8 @@ Les tests utilisent la base `horaires_test` (ou `TEST_DATABASE_URL`) et la viden
 
 ## Mise en ligne
 
-Sur un serveur Linux avec Docker :
-
-```bash
-cp .env.example .env        # remplir POSTGRES_PASSWORD, APP_URL, et les clés d'envoi
-docker compose up -d --build
-```
-
-Ensuite, ouvrir `APP_URL/inscription` pour créer le compte du propriétaire et le premier restaurant.
-
-L'app écoute sur `127.0.0.1:3000`; un proxy (Caddy ou Nginx) fournit le HTTPS devant.
+Voir [deploiement/GUIDE.md](deploiement/GUIDE.md) : un script prépare un serveur Ubuntu neuf
+(Docker, pare-feu, HTTPS avec Caddy, sauvegardes chaque nuit) et démarre l'app.
 
 ## Organisation du code
 

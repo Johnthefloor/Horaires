@@ -20,6 +20,13 @@ model User {
   createdAt    DateTime     @default(now())
   memberships  Membership[]
   sessions     Session[]
+  weeklyAvailability     WeeklyAvailability[]
+  availabilityExceptions AvailabilityException[]
+  notifications          Notification[]
+  notificationPrefs      NotificationPref[]
+  pushSubscriptions      PushSubscription[]
+  conversations          ConversationMember[]
+  messages               Message[]
 }
 
 model Session {
@@ -90,11 +97,17 @@ model Restaurant {
   employeeVisibility  EmployeeVisibility @default(SECTION)
   replacementApproval Boolean            @default(true)
   weekStartsOn        Int                @default(1) // 0 = dimanche, 1 = lundi
+  closeMinute         Int                @default(1380) // heure de fermeture habituelle (23 h), pour calculer les heures « jusqu'à la fermeture »
   createdAt           DateTime           @default(now())
   sections            Section[]
   positions           Position[]
   access              RestaurantAccess[]
   invitations         Invitation[]
+  shifts              Shift[]
+  dayNotes            DayNote[]
+  templates           WeekTemplate[]
+  requests            Request[]
+  conversations       Conversation[]
 
   @@index([orgId])
 }
@@ -125,6 +138,8 @@ model Position {
   archived     Boolean            @default(false)
   createdAt    DateTime           @default(now())
   employees    EmployeePosition[]
+  shifts       Shift[]
+  templateShifts TemplateShift[]
 
   @@unique([restaurantId, name])
 }
@@ -149,6 +164,10 @@ model RestaurantAccess {
   createdAt      DateTime           @default(now())
   managedSections ManagedSection[]
   positions      EmployeePosition[]
+  shifts         Shift[]
+  templateShifts TemplateShift[]
+  requests       Request[]          @relation("requester")
+  takenRequests  Request[]          @relation("taker")
 
   @@unique([membershipId, restaurantId])
   @@index([restaurantId])
@@ -192,4 +211,258 @@ model Invitation {
   createdAt    DateTime       @default(now())
 
   @@index([restaurantId])
+}
+
+// --- Horaires ---
+
+enum ShiftStatus {
+  DRAFT // visible seulement par les gérants
+  PUBLISHED // visible par les employés
+}
+
+model Shift {
+  id           String            @id @default(cuid())
+  restaurantId String
+  restaurant   Restaurant        @relation(fields: [restaurantId], references: [id], onDelete: Cascade)
+  positionId   String
+  position     Position          @relation(fields: [positionId], references: [id], onDelete: Restrict)
+  accessId     String? // null = quart à combler
+  access       RestaurantAccess? @relation(fields: [accessId], references: [id], onDelete: SetNull)
+  date         DateTime          @db.Date
+  startMinute  Int // minutes depuis minuit
+  endMinute    Int? // null = « fermeture »; peut dépasser 1440 (après minuit)
+  endApprox    Boolean           @default(false) // fin approximative
+  note         String?
+  tags         String[] // ex. « first cut », « stand-by »
+  status       ShiftStatus       @default(DRAFT)
+  publishedAt  DateTime?
+  createdAt    DateTime          @default(now())
+  updatedAt    DateTime          @updatedAt
+  requests     Request[]         @relation("shift")
+  swapRequests Request[]         @relation("targetShift")
+
+  @@index([restaurantId, date])
+  @@index([accessId, date])
+}
+
+model DayNote {
+  id           String     @id @default(cuid())
+  restaurantId String
+  restaurant   Restaurant @relation(fields: [restaurantId], references: [id], onDelete: Cascade)
+  date         DateTime   @db.Date
+  text         String
+
+  @@unique([restaurantId, date])
+}
+
+model WeekTemplate {
+  id           String          @id @default(cuid())
+  restaurantId String
+  restaurant   Restaurant      @relation(fields: [restaurantId], references: [id], onDelete: Cascade)
+  name         String
+  createdAt    DateTime        @default(now())
+  shifts       TemplateShift[]
+
+  @@unique([restaurantId, name])
+}
+
+model TemplateShift {
+  id          String            @id @default(cuid())
+  templateId  String
+  template    WeekTemplate      @relation(fields: [templateId], references: [id], onDelete: Cascade)
+  dayOffset   Int // 0 = premier jour de la semaine
+  positionId  String
+  position    Position          @relation(fields: [positionId], references: [id], onDelete: Cascade)
+  accessId    String?
+  access      RestaurantAccess? @relation(fields: [accessId], references: [id], onDelete: SetNull)
+  startMinute Int
+  endMinute   Int?
+  endApprox   Boolean           @default(false)
+  note        String?
+  tags        String[]
+}
+
+// Disponibilités personnelles (valables dans tous les restaurants de la personne).
+model WeeklyAvailability {
+  userId  String
+  user    User    @relation(fields: [userId], references: [id], onDelete: Cascade)
+  weekday Int // 0 = dimanche ... 6 = samedi
+  day     Boolean @default(true) // avant 16 h
+  evening Boolean @default(true) // à partir de 16 h
+
+  @@id([userId, weekday])
+}
+
+model AvailabilityException {
+  id      String   @id @default(cuid())
+  userId  String
+  user    User     @relation(fields: [userId], references: [id], onDelete: Cascade)
+  date    DateTime @db.Date
+  day     Boolean  @default(false)
+  evening Boolean  @default(false)
+  note    String?
+
+  @@unique([userId, date])
+}
+
+// --- Demandes ---
+
+enum RequestType {
+  TIME_OFF // congé
+  SICK // maladie
+  REPLACEMENT // j'offre mon quart
+  SWAP // échange avec un collègue
+  CLAIM // je prends un quart à combler
+}
+
+enum RequestStatus {
+  OPEN // remplacement offert, personne ne l'a encore pris; ou échange en attente du collègue
+  PENDING // en attente du gérant
+  APPROVED
+  REFUSED
+  CANCELLED
+}
+
+model Request {
+  id                String            @id @default(cuid())
+  restaurantId      String
+  restaurant        Restaurant        @relation(fields: [restaurantId], references: [id], onDelete: Cascade)
+  type              RequestType
+  status            RequestStatus
+  requesterAccessId String
+  requester         RestaurantAccess  @relation("requester", fields: [requesterAccessId], references: [id], onDelete: Cascade)
+  takerAccessId     String?
+  taker             RestaurantAccess? @relation("taker", fields: [takerAccessId], references: [id], onDelete: SetNull)
+  shiftId           String?
+  shift             Shift?            @relation("shift", fields: [shiftId], references: [id], onDelete: SetNull)
+  targetShiftId     String?
+  targetShift       Shift?            @relation("targetShift", fields: [targetShiftId], references: [id], onDelete: SetNull)
+  startDate         DateTime?         @db.Date
+  endDate           DateTime?         @db.Date
+  reason            String?
+  decidedById       String?
+  decidedAt         DateTime?
+  createdAt         DateTime          @default(now())
+
+  @@index([restaurantId, status])
+}
+
+enum NotificationCategory {
+  SCHEDULE // horaire publié ou modifié
+  REQUESTS // remplacements, échanges, congés
+  MESSAGES // conversations
+}
+
+model Notification {
+  id        String    @id @default(cuid())
+  userId    String
+  user      User      @relation(fields: [userId], references: [id], onDelete: Cascade)
+  category  NotificationCategory @default(SCHEDULE)
+  text      String
+  link      String?
+  readAt    DateTime?
+  createdAt DateTime  @default(now())
+
+  @@index([userId, readAt])
+}
+
+/// Choix de la personne : par catégorie, recevoir un courriel et/ou une notification sur le cellulaire.
+/// L'avis dans l'app est toujours créé. Sans ligne, les valeurs par défaut s'appliquent (voir notifications.ts).
+model NotificationPref {
+  userId   String
+  user     User                 @relation(fields: [userId], references: [id], onDelete: Cascade)
+  category NotificationCategory
+  email    Boolean
+  push     Boolean
+
+  @@id([userId, category])
+}
+
+/// Abonnement aux notifications de l'app installée (Web Push), un par appareil.
+model PushSubscription {
+  id        String   @id @default(cuid())
+  userId    String
+  user      User     @relation(fields: [userId], references: [id], onDelete: Cascade)
+  endpoint  String   @unique
+  p256dh    String
+  auth      String
+  createdAt DateTime @default(now())
+
+  @@index([userId])
+}
+
+enum ConversationKind {
+  DIRECT  // deux personnes
+  TEAM    // tout le restaurant
+  SECTION // une section (ex. la cuisine)
+}
+
+model Conversation {
+  id            String           @id @default(cuid())
+  restaurantId  String
+  restaurant    Restaurant       @relation(fields: [restaurantId], references: [id], onDelete: Cascade)
+  kind          ConversationKind
+  /// Clé unique : "team:<restaurant>", "section:<section>" ou "direct:<restaurant>:<user1>:<user2>"
+  key           String           @unique
+  sectionId     String?
+  title         String?
+  lastMessageAt DateTime         @default(now())
+  createdAt     DateTime         @default(now())
+  members       ConversationMember[]
+  messages      Message[]
+
+  @@index([restaurantId, lastMessageAt])
+}
+
+/// Pour DIRECT : les deux personnes. Pour TEAM et SECTION : les membres viennent des accès;
+/// une ligne est créée au besoin pour retenir ce que la personne a lu.
+model ConversationMember {
+  conversationId String
+  conversation   Conversation @relation(fields: [conversationId], references: [id], onDelete: Cascade)
+  userId         String
+  user           User         @relation(fields: [userId], references: [id], onDelete: Cascade)
+  lastReadAt     DateTime?
+
+  @@id([conversationId, userId])
+  @@index([userId])
+}
+
+model Message {
+  id             String       @id @default(cuid())
+  conversationId String
+  conversation   Conversation @relation(fields: [conversationId], references: [id], onDelete: Cascade)
+  authorId       String
+  author         User         @relation(fields: [authorId], references: [id], onDelete: Cascade)
+  body           String
+  createdAt      DateTime     @default(now())
+
+  @@index([conversationId, createdAt])
+}
+
+// Journal des actions de gestion, consulté par le propriétaire. Pas de clé étrangère :
+// une entrée reste même si le gérant, l'employé ou la section visés sont supprimés.
+model AuditLog {
+  id           String   @id @default(cuid())
+  orgId        String
+  restaurantId String?
+  actorUserId  String?
+  actorName    String
+  action       String // ex. shift.create, team.update, week.publish
+  summary      String // phrase lisible : « a publié la semaine du lundi 7 décembre »
+  details      Json?
+  createdAt    DateTime @default(now())
+
+  @@index([orgId, createdAt])
+  @@index([restaurantId, createdAt])
+}
+
+// Copie automatique d'un restaurant (chaque nuit, gardée 8 jours), pour revenir en arrière.
+model RestaurantSnapshot {
+  id           String   @id @default(cuid())
+  restaurantId String
+  kind         String // "auto" (chaque nuit) ou "avant-retour" (prise juste avant un retour en arrière)
+  data         Json
+  createdAt    DateTime @default(now())
+
+  @@index([restaurantId, createdAt])
 }

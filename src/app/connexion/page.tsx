@@ -1,16 +1,19 @@
 import Link from "next/link";
+import { Brand } from "@/components/Brand";
 import { Flash, one, type SearchParams } from "@/components/Flash";
 import { formatPhone } from "@/lib/phone";
+import { signupOpen } from "@/lib/restaurants";
 import { loginWithCode, loginWithPassword, sendCode } from "./actions";
 
 export default async function ConnexionPage({ searchParams }: { searchParams: SearchParams }) {
   const sp = await searchParams;
   const mode = one(sp.mode) ?? "courriel";
   const tel = one(sp.tel) ?? "";
+  const canSignUp = await signupOpen();
   return (
     <main className="page narrow">
       <div className="stack">
-        <div className="brand"><span className="brand-mark">H</span>Horaires</div>
+        <div className="brand"><Brand /></div>
         <h1>Connexion</h1>
         <Flash erreur={one(sp.erreur)} ok={one(sp.ok)} />
         {mode === "courriel" && (
@@ -38,7 +41,7 @@ export default async function ConnexionPage({ searchParams }: { searchParams: Se
             <Link href="/connexion?mode=texto">Renvoyer un code</Link>
           </form>
         )}
-        <p className="muted">Nouveau propriétaire de restaurant? <Link href="/inscription">Créer un compte</Link></p>
+        {canSignUp && <p className="muted">Nouveau propriétaire de restaurant? <Link href="/inscription">Créer un compte</Link></p>}
       </div>
     </main>
   );

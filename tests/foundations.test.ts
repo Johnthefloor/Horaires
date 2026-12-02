@@ -228,3 +228,16 @@ describe("connexion", () => {
     expect(outbox.sms).toHaveLength(0);
   });
 });
+
+describe("inscription publique", () => {
+  it("n'est ouverte que pour le premier compte, sauf si on l'ouvre exprès", async () => {
+    const { signupOpen } = await import("@/lib/restaurants");
+    const { setupOwner } = await import("./helpers");
+    expect(await signupOpen()).toBe(true);
+    await setupOwner();
+    expect(await signupOpen()).toBe(false);
+    process.env.INSCRIPTION_OUVERTE = "oui";
+    expect(await signupOpen()).toBe(true);
+    delete process.env.INSCRIPTION_OUVERTE;
+  });
+});

@@ -2,13 +2,14 @@
 
 import { redirect } from "next/navigation";
 import { normalizeEmail } from "@/lib/email";
-import { createOrganizationWithOwner, createRestaurant } from "@/lib/restaurants";
+import { ValidationError, createOrganizationWithOwner, createRestaurant, signupOpen } from "@/lib/restaurants";
 import { startSession } from "@/lib/session";
 import { str, userMessage, withParam } from "@/lib/actions";
 
 export async function signUp(form: FormData) {
   let restaurantId: string;
   try {
+    if (!(await signupOpen())) throw new ValidationError("Les inscriptions sont fermées sur ce serveur. Demandez une invitation à votre gérant.");
     const email = normalizeEmail(str(form, "email"));
     if (!email) throw new Error("Courriel invalide.");
     const { user, org } = await createOrganizationWithOwner({
