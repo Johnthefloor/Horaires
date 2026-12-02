@@ -1,6 +1,7 @@
 import type { EmployeeVisibility, RestaurantRole } from "@prisma/client";
 import { db } from "./db";
 import { hashPassword } from "./auth-core";
+import { audit } from "./audit";
 import {
   ForbiddenError,
   canManageRestaurant,
@@ -144,10 +145,12 @@ export async function updateRestaurantSettings(ctx: RestaurantContext, input: Re
   if (input.weekStartsOn !== undefined && ![0, 1].includes(input.weekStartsOn)) {
     throw new ValidationError("La semaine commence le dimanche ou le lundi.");
   }
-  return db.restaurant.update({
+  const updated = await db.restaurant.update({
     where: { id: ctx.restaurantId },
     data: { ...input, name: input.name === undefined ? undefined : cleanName(input.name, "du restaurant") },
   });
+  await audit(ctx, "settings.update", "a modifié les réglages du restaurant", input);
+  return updated;
 }
 
 export async function getRestaurantStructure(ctx: RestaurantContext) {
@@ -173,20 +176,24 @@ export async function createSection(ctx: RestaurantContext, input: { name: strin
   if (!canManageRestaurant(ctx)) throw new ForbiddenError("Seuls le propriétaire et les gérants créent des sections.");
   const name = cleanName(input.name, "de la section");
   const count = await db.section.count({ where: { restaurantId: ctx.restaurantId } });
+  let section;
   try {
-    return await db.section.create({
+    section = await db.section.create({
       data: { restaurantId: ctx.restaurantId, name, color: cleanColor(input.color, "#5B6B7A"), sortOrder: count },
     });
   } catch {
     throw new ValidationError("Une section porte déjà ce nom.");
   }
+  await audit(ctx, "section.create", `a créé la section « ${name} »`);
+  return section;
 }
 
 export async function updateSection(ctx: RestaurantContext, sectionId: string, input: { name?: string; color?: string }) {
   if (!canManageRestaurant(ctx)) throw new ForbiddenError("Seuls le propriétaire et les gérants modifient les sections.");
-  await assertSectionInRestaurant(ctx, sectionId);
+  const before = await assertSectionInRestaurant(ctx, sectionId);
+  let section;
   try {
-    return await db.section.update({
+    section = await db.section.update({
       where: { id: sectionId },
       data: {
         name: input.name === undefined ? undefined : cleanName(input.name, "de la section"),
@@ -196,14 +203,18 @@ export async function updateSection(ctx: RestaurantContext, sectionId: string, i
   } catch {
     throw new ValidationError("Une section porte déjà ce nom.");
   }
+  const renamed = section.name !== before.name ? ` (renommée « ${section.name} »)` : "";
+  await audit(ctx, "section.update", `a modifié la section « ${before.name} »${renamed}`);
+  return section;
 }
 
 export async function deleteSection(ctx: RestaurantContext, sectionId: string) {
   if (!canManageRestaurant(ctx)) throw new ForbiddenError("Seuls le propriétaire et les gérants suppriment des sections.");
-  await assertSectionInRestaurant(ctx, sectionId);
+  const section = await assertSectionInRestaurant(ctx, sectionId);
   const positions = await db.position.count({ where: { sectionId } });
   if (positions > 0) throw new ValidationError("Déplacez ou supprimez d'abord les postes de cette section.");
   await db.section.delete({ where: { id: sectionId } });
+  await audit(ctx, "section.delete", `a supprimé la section « ${section.name} »`, { name: section.name, color: section.color });
 }
 
 // --- Postes (gérants, ou chef pour ses sections) ---
@@ -213,8 +224,9 @@ export async function createPosition(ctx: RestaurantContext, input: { sectionId:
   if (!canManageSection(ctx, input.sectionId)) throw new ForbiddenError("Vous ne gérez pas cette section.");
   const name = cleanName(input.name, "du poste");
   const count = await db.position.count({ where: { sectionId: input.sectionId } });
+  let position;
   try {
-    return await db.position.create({
+    position = await db.position.create({
       data: {
         restaurantId: ctx.restaurantId,
         sectionId: input.sectionId,
@@ -226,6 +238,8 @@ export async function createPosition(ctx: RestaurantContext, input: { sectionId:
   } catch {
     throw new ValidationError("Un poste porte déjà ce nom dans ce restaurant.");
   }
+  await audit(ctx, "position.create", `a créé le poste « ${name} »`);
+  return position;
 }
 
 export async function updatePosition(
@@ -240,8 +254,9 @@ export async function updatePosition(
     await assertSectionInRestaurant(ctx, input.sectionId);
     if (!canManageSection(ctx, input.sectionId)) throw new ForbiddenError("Vous ne gérez pas la section de destination.");
   }
+  let updated;
   try {
-    return await db.position.update({
+    updated = await db.position.update({
       where: { id: positionId },
       data: {
         name: input.name === undefined ? undefined : cleanName(input.name, "du poste"),
@@ -253,6 +268,11 @@ export async function updatePosition(
   } catch {
     throw new ValidationError("Un poste porte déjà ce nom dans ce restaurant.");
   }
+  const verb =
+    updated.archived && !position.archived ? "a archivé" : !updated.archived && position.archived ? "a réactivé" : "a modifié";
+  const renamed = updated.name !== position.name ? ` (renommé « ${updated.name} »)` : "";
+  await audit(ctx, "position.update", `${verb} le poste « ${position.name} »${renamed}`);
+  return updated;
 }
 
 async function assertSectionInRestaurant(ctx: RestaurantContext, sectionId: string) {
@@ -309,6 +329,7 @@ export async function updateTeamMember(
   if (input.hourlyRateCents != null && (input.hourlyRateCents < 0 || input.hourlyRateCents > 50_000)) {
     throw new ValidationError("Taux horaire invalide.");
   }
+  const before = await db.restaurantAccess.findUniqueOrThrow({ where: { id: accessId } });
   await db.$transaction(async (tx) => {
     if (input.positionIds) {
       const positions = await tx.position.findMany({
@@ -326,4 +347,17 @@ export async function updateTeamMember(
       data: { hourlyRateCents: input.hourlyRateCents, active: input.active },
     });
   });
+  const changes: string[] = [];
+  if (input.active === false && before.active) changes.push(`a retiré ${member.name} de l'équipe`);
+  if (input.active === true && !before.active) changes.push(`a réactivé ${member.name}`);
+  if (input.hourlyRateCents !== undefined && input.hourlyRateCents !== before.hourlyRateCents) changes.push(`a changé le taux horaire de ${member.name}`);
+  const oldPositions = [...member.positions.map((p) => p.id)].sort().join(",");
+  if (input.positionIds && [...input.positionIds].sort().join(",") !== oldPositions) changes.push(`a changé les postes de ${member.name}`);
+  if (changes.length) {
+    await audit(ctx, input.active === false && before.active ? "team.deactivate" : "team.update", changes.join(", "), {
+      accessId,
+      before: { active: before.active, hourlyRateCents: before.hourlyRateCents, positions: member.positions.map((p) => p.name) },
+      after: { active: input.active ?? before.active, hourlyRateCents: input.hourlyRateCents === undefined ? before.hourlyRateCents : input.hourlyRateCents, positionIds: input.positionIds ?? null },
+    });
+  }
 }

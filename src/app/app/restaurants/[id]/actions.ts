@@ -54,6 +54,14 @@ export async function saveMember(form: FormData) {
   });
 }
 
+export async function reactivateMember(form: FormData) {
+  const { ctx, base } = await ctxFor(form);
+  await runAndRedirect(`${base}/equipe`, "Membre réactivé.", async () => {
+    await updateTeamMember(ctx, str(form, "accessId"), { active: true });
+    revalidatePath(`${base}/equipe`);
+  });
+}
+
 export async function addSection(form: FormData) {
   const { ctx, base } = await ctxFor(form);
   await runAndRedirect(`${base}/postes`, "Section ajoutée.", async () => {

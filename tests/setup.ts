@@ -11,6 +11,6 @@ beforeEach(async () => {
   const { pushOutbox } = await import("@/lib/push");
   pushOutbox.length = 0;
   await db.$executeRawUnsafe(
-    'TRUNCATE "Message", "ConversationMember", "Conversation", "PushSubscription", "NotificationPref", "Notification", "Request", "TemplateShift", "WeekTemplate", "DayNote", "Shift", "AvailabilityException", "WeeklyAvailability", "Invitation", "EmployeePosition", "ManagedSection", "RestaurantAccess", "Position", "Section", "Restaurant", "Membership", "Organization", "Session", "LoginCode", "User" CASCADE',
+    'TRUNCATE "AuditLog", "Message", "ConversationMember", "Conversation", "PushSubscription", "NotificationPref", "Notification", "Request", "TemplateShift", "WeekTemplate", "DayNote", "Shift", "AvailabilityException", "WeeklyAvailability", "Invitation", "EmployeePosition", "ManagedSection", "RestaurantAccess", "Position", "Section", "Restaurant", "Membership", "Organization", "Session", "LoginCode", "User" CASCADE',
   );
 });

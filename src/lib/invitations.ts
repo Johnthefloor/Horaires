@@ -7,6 +7,7 @@ import { sendEmail, sendSms } from "./messaging";
 import { normalizePhone } from "./phone";
 import { ForbiddenError, canInvite, type RestaurantContext } from "./permissions";
 import { ValidationError } from "./restaurants";
+import { audit } from "./audit";
 
 const INVITE_DAYS = 14;
 
@@ -76,6 +77,8 @@ export async function createInvitation(ctx: RestaurantContext, input: Invitation
   const text = `${inviter.name} vous invite à rejoindre l'horaire de ${restaurant.name}. Ouvrez ce lien pour créer votre accès : ${url}`;
   if (email) await sendEmail({ to: email, subject: `Invitation : horaire de ${restaurant.name}`, text });
   if (phone) await sendSms({ to: phone, body: text });
+  const roleWord = { MANAGER: "gérant", SECTION_LEAD: "responsable de section", EMPLOYEE: "employé" }[input.role];
+  await audit(ctx, "team.invite", `a invité ${name} comme ${roleWord}`, { email, phone, role: input.role, positions: positions.map((p) => p.name) });
   return { invitation, url };
 }
 

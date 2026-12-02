@@ -438,3 +438,20 @@ model Message {
 
   @@index([conversationId, createdAt])
 }
+
+// Journal des actions de gestion, consulté par le propriétaire. Pas de clé étrangère :
+// une entrée reste même si le gérant, l'employé ou la section visés sont supprimés.
+model AuditLog {
+  id           String   @id @default(cuid())
+  orgId        String
+  restaurantId String?
+  actorUserId  String?
+  actorName    String
+  action       String // ex. shift.create, team.update, week.publish
+  summary      String // phrase lisible : « a publié la semaine du lundi 7 décembre »
+  details      Json?
+  createdAt    DateTime @default(now())
+
+  @@index([orgId, createdAt])
+  @@index([restaurantId, createdAt])
+}

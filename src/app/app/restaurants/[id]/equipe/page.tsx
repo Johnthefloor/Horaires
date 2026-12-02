@@ -7,7 +7,7 @@ import { requireSchedulerPage } from "@/lib/page-context";
 import { canManageRestaurant, isOwner } from "@/lib/permissions";
 import { formatPhone } from "@/lib/phone";
 import { getRestaurantStructure, listTeam } from "@/lib/restaurants";
-import { inviteMember, saveMember } from "../actions";
+import { inviteMember, reactivateMember, saveMember } from "../actions";
 
 const ROLE_LABEL = { MANAGER: "Gérant", SECTION_LEAD: "Responsable de section", EMPLOYEE: "Employé" } as const;
 
@@ -19,7 +19,9 @@ export default async function EquipePage({ params, searchParams }: { params: Pro
   const { id } = await params;
   const sp = await searchParams;
   const { ctx } = await requireSchedulerPage(id);
-  const [team, structure, pending, qr] = await Promise.all([listTeam(ctx), getRestaurantStructure(ctx), listPendingInvitations(ctx), installQrSvg()]);
+  const [allTeam, structure, pending, qr] = await Promise.all([listTeam(ctx), getRestaurantStructure(ctx), listPendingInvitations(ctx), installQrSvg()]);
+  // Les personnes retirées restent dans la liste (rien n'est effacé), après les membres actifs.
+  const team = [...allTeam.filter((m) => m.active), ...allTeam.filter((m) => !m.active)];
   const install = installUrl();
   const full = canManageRestaurant(ctx);
   const manageable = structure.sections.filter((s) => s.canManage);
@@ -57,7 +59,7 @@ export default async function EquipePage({ params, searchParams }: { params: Pro
             )}
             {team.map((m) => (
               <tr key={m.accessId} style={m.active ? undefined : { opacity: 0.55 }}>
-                <td><strong>{m.name}</strong>{!m.active && <> <span className="chip">Inactif</span></>}</td>
+                <td><strong>{m.name}</strong>{!m.active && <> <span className="chip">Retiré</span></>}</td>
                 <td>
                   {ROLE_LABEL[m.role]}
                   {m.managedSections.length > 0 && <div className="hint">{m.managedSections.map((s) => s.name).join(", ")}</div>}
@@ -72,6 +74,13 @@ export default async function EquipePage({ params, searchParams }: { params: Pro
                 <td className="hint">{m.email}{m.email && m.phone ? <br /> : null}{m.phone ? formatPhone(m.phone) : null}</td>
                 <td>{m.hourlyRateCents != null ? `${money(m.hourlyRateCents)} $` : ""}</td>
                 <td>
+                  {m.canEdit && !m.active && (
+                    <form action={reactivateMember} style={{ marginBottom: 6 }}>
+                      <input type="hidden" name="restaurantId" value={id} />
+                      <input type="hidden" name="accessId" value={m.accessId} />
+                      <button className="btn secondary small" type="submit">Réactiver</button>
+                    </form>
+                  )}
                   {m.canEdit && (
                     <details>
                       <summary>Modifier</summary>
@@ -89,6 +98,7 @@ export default async function EquipePage({ params, searchParams }: { params: Pro
                         </fieldset>
                         <label>Taux horaire ($)<input type="text" name="hourlyRate" inputMode="decimal" defaultValue={money(m.hourlyRateCents)} /></label>
                         <label className="inline"><input type="checkbox" name="active" defaultChecked={m.active} /> Actif</label>
+                        <p className="hint">Décochez pour retirer la personne de l'équipe. Rien n'est effacé : son historique reste et vous pourrez la réactiver.</p>
                         <button className="btn small" type="submit">Enregistrer</button>
                       </form>
                     </details>

@@ -5,6 +5,7 @@ import { ForbiddenError, canManageRestaurant, canManageSection, type RestaurantC
 import { ValidationError } from "./restaurants";
 import { assertCanWork } from "./schedule";
 import { formatDayLong, formatShiftTime, isDateStr, toDate, toDateStr, todayIn } from "./time";
+import { audit } from "./audit";
 
 export const REQUEST_LABEL: Record<RequestType, string> = {
   TIME_OFF: "Congé",
@@ -305,6 +306,7 @@ export async function decideRequest(ctx: RestaurantContext, requestId: string, a
   }
   const others = req.takerAccessId && req.takerAccessId !== req.requesterAccessId ? [(await userIdOfAccess(req.takerAccessId)).userId] : [];
   await notify([requester.userId, ...others], `Votre demande (${REQUEST_LABEL[req.type].toLowerCase()}) a été ${word}.`, "/app/demandes", "REQUESTS");
+  await audit(ctx, approve ? "request.approve" : "request.refuse", `a ${approve ? "accepté" : "refusé"} la demande de ${requester.name} (${REQUEST_LABEL[req.type].toLowerCase()})`, { requestId: req.id, type: req.type });
 }
 
 export async function cancelRequest(ctx: RestaurantContext, requestId: string) {

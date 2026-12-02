@@ -3,7 +3,7 @@
 import Link from "next/link";
 import { usePathname } from "next/navigation";
 
-export function RestaurantTabs({ restaurantId, showSettings }: { restaurantId: string; showSettings: boolean }) {
+export function RestaurantTabs({ restaurantId, showSettings, showJournal = false }: { restaurantId: string; showSettings: boolean; showJournal?: boolean }) {
   const pathname = usePathname();
   const base = `/app/restaurants/${restaurantId}`;
   const tabs = [
@@ -13,6 +13,7 @@ export function RestaurantTabs({ restaurantId, showSettings }: { restaurantId: s
     { href: `${base}/equipe`, label: "Équipe" },
     { href: `${base}/postes`, label: "Sections et postes" },
     ...(showSettings ? [{ href: `${base}/reglages`, label: "Réglages" }] : []),
+    ...(showJournal ? [{ href: `${base}/journal`, label: "Journal et copies" }] : []),
   ];
   return (
     <nav className="tabs" aria-label="Gestion du restaurant">

@@ -1,4 +1,5 @@
 import type { Prisma, Shift } from "@prisma/client";
+import { audit } from "./audit";
 import { db } from "./db";
 import { notify } from "./notifications";
 import { ForbiddenError, canManageRestaurant, canManageSection, isScheduler, type RestaurantContext } from "./permissions";
@@ -35,6 +36,22 @@ export type ShiftInput = {
 
 function assertScheduler(ctx: RestaurantContext) {
   if (!isScheduler(ctx)) throw new ForbiddenError("Seuls les gérants et les responsables de section modifient l'horaire.");
+}
+
+/** « Serveur, lundi 7 décembre, 17 h à 23 h (Julie) », pour le journal du propriétaire. */
+async function shiftText(s: { positionId: string; accessId: string | null; date: Date; startMinute: number; endMinute: number | null }) {
+  const [position, access] = await Promise.all([
+    db.position.findUnique({ where: { id: s.positionId }, select: { name: true } }),
+    s.accessId
+      ? db.restaurantAccess.findUnique({ where: { id: s.accessId }, include: { membership: { include: { user: { select: { name: true } } } } } })
+      : null,
+  ]);
+  const who = access ? access.membership.user.name : "à combler";
+  return `${position?.name ?? "Poste"}, ${formatDayLong(toDateStr(s.date))}, ${formatShiftTime(s.startMinute, s.endMinute)} (${who})`;
+}
+
+function shiftDetails(s: Shift) {
+  return { shiftId: s.id, date: toDateStr(s.date), positionId: s.positionId, accessId: s.accessId, startMinute: s.startMinute, endMinute: s.endMinute, note: s.note, status: s.status };
 }
 
 async function restaurantOf(ctx: RestaurantContext) {
@@ -130,7 +147,7 @@ export async function createShift(ctx: RestaurantContext, input: ShiftInput) {
   await positionForSection(ctx, input.positionId);
   validateTimes(restaurant, input.startMinute, input.endMinute);
   if (input.accessId) await assertCanWork(ctx.restaurantId, input.accessId, input);
-  return db.shift.create({
+  const created = await db.shift.create({
     data: {
       restaurantId: ctx.restaurantId,
       positionId: input.positionId,
@@ -143,6 +160,8 @@ export async function createShift(ctx: RestaurantContext, input: ShiftInput) {
       tags: cleanTags(input.tags),
     },
   });
+  await audit(ctx, "shift.create", `a ajouté un quart : ${await shiftText(created)}`, shiftDetails(created));
+  return created;
 }
 
 export async function updateShift(ctx: RestaurantContext, shiftId: string, input: Partial<ShiftInput>) {
@@ -180,6 +199,13 @@ export async function updateShift(ctx: RestaurantContext, shiftId: string, input
   } else {
     await notifyShiftChange(updated, [next.accessId], `Votre quart a changé : ${label}.`);
   }
+  const [was, now] = [await shiftText(shift), await shiftText(updated)];
+  if (was !== now || shift.note !== updated.note) {
+    await audit(ctx, "shift.update", was === now ? `a modifié la note d'un quart : ${now}` : `a modifié un quart : ${was}, devenu ${now}`, {
+      before: shiftDetails(shift),
+      after: shiftDetails(updated),
+    });
+  }
   return updated;
 }
 
@@ -191,7 +217,9 @@ export async function assignShift(ctx: RestaurantContext, shiftId: string, acces
 export async function deleteShift(ctx: RestaurantContext, shiftId: string) {
   assertScheduler(ctx);
   const shift = await shiftForManager(ctx, shiftId);
+  const text = await shiftText(shift);
   await db.shift.delete({ where: { id: shift.id } });
+  await audit(ctx, "shift.delete", `a supprimé un quart : ${text}`, shiftDetails(shift));
   await notifyShiftChange(shift, [shift.accessId], `Un quart a été retiré de votre horaire : ${formatDayLong(toDateStr(shift.date))}, ${formatShiftTime(shift.startMinute, shift.endMinute)}.`);
 }
 
@@ -202,10 +230,12 @@ export async function setDayNote(ctx: RestaurantContext, date: string, text: str
   if (t.length > 120) throw new ValidationError("Note trop longue (120 caractères maximum).");
   const key = { restaurantId_date: { restaurantId: ctx.restaurantId, date: toDate(date) } };
   if (!t) {
-    await db.dayNote.deleteMany({ where: { restaurantId: ctx.restaurantId, date: toDate(date) } });
+    const res = await db.dayNote.deleteMany({ where: { restaurantId: ctx.restaurantId, date: toDate(date) } });
+    if (res.count) await audit(ctx, "day.note", `a effacé la note du ${formatDayLong(date)}`);
     return;
   }
   await db.dayNote.upsert({ where: key, update: { text: t }, create: { restaurantId: ctx.restaurantId, date: toDate(date), text: t } });
+  await audit(ctx, "day.note", `a écrit la note du ${formatDayLong(date)} : « ${t} »`);
 }
 
 /** Quarts d'une semaine dans les sections que l'utilisateur gère. */
@@ -268,12 +298,14 @@ export async function copyWeek(ctx: RestaurantContext, fromStart: string, toStar
   const source = await managedWeekShifts(ctx, fromStart);
   if (source.length === 0) throw new ValidationError("La semaine à copier ne contient aucun quart.");
   const offset = (d: Date) => Math.round((d.getTime() - toDate(fromStart).getTime()) / 86_400_000);
-  return insertCopies(
+  const result = await insertCopies(
     ctx,
     toStart,
     source.map((s) => ({ ...s, dayOffset: offset(s.date) })),
     withEmployees,
   );
+  await audit(ctx, "week.copy", `a copié la semaine du ${formatDayLong(fromStart)} vers celle du ${formatDayLong(toStart)} (${result.created} quarts)`);
+  return result;
 }
 
 export async function saveWeekAsTemplate(ctx: RestaurantContext, start: string, name: string) {
@@ -284,6 +316,7 @@ export async function saveWeekAsTemplate(ctx: RestaurantContext, start: string, 
   if (shifts.length === 0) throw new ValidationError("Cette semaine ne contient aucun quart.");
   const exists = await db.weekTemplate.findUnique({ where: { restaurantId_name: { restaurantId: ctx.restaurantId, name: n } } });
   if (exists) throw new ValidationError("Un gabarit porte déjà ce nom.");
+  await audit(ctx, "template.create", `a enregistré le gabarit « ${n} » (${shifts.length} quarts)`);
   return db.weekTemplate.create({
     data: {
       restaurantId: ctx.restaurantId,
@@ -308,12 +341,17 @@ export async function applyTemplate(ctx: RestaurantContext, templateId: string, 
   assertScheduler(ctx);
   const template = await db.weekTemplate.findFirst({ where: { id: templateId, restaurantId: ctx.restaurantId }, include: { shifts: true } });
   if (!template) throw new ValidationError("Gabarit introuvable.");
-  return insertCopies(ctx, start, template.shifts, withEmployees);
+  const result = await insertCopies(ctx, start, template.shifts, withEmployees);
+  await audit(ctx, "template.apply", `a appliqué le gabarit « ${template.name} » à la semaine du ${formatDayLong(start)} (${result.created} quarts)`);
+  return result;
 }
 
 export async function deleteTemplate(ctx: RestaurantContext, templateId: string) {
   if (!canManageRestaurant(ctx) && !isScheduler(ctx)) throw new ForbiddenError();
-  await db.weekTemplate.deleteMany({ where: { id: templateId, restaurantId: ctx.restaurantId } });
+  const template = await db.weekTemplate.findFirst({ where: { id: templateId, restaurantId: ctx.restaurantId } });
+  if (!template) return;
+  await db.weekTemplate.delete({ where: { id: template.id } });
+  await audit(ctx, "template.delete", `a supprimé le gabarit « ${template.name} »`);
 }
 
 /** Publie les brouillons de la semaine dans les sections gérées et avertit les employés touchés. */
@@ -330,6 +368,7 @@ export async function publishWeek(ctx: RestaurantContext, start: string) {
     `Votre horaire de la semaine du ${formatDayLong(start)} est publié (${restaurant.name}).`,
     "/app/horaire",
   );
+  await audit(ctx, "week.publish", `a publié la semaine du ${formatDayLong(start)} (${drafts.length} quarts)`);
   return { published: drafts.length, notified: access.length };
 }
 
