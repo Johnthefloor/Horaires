@@ -13,18 +13,25 @@ maj() { # maj CLE valeur : remplace ou ajoute la ligne dans .env
   mv .env.tmp .env
 }
 
-read -rp "Service : 1) Resend (recommandé)  2) SMTP (Gmail ou autre) [1] : " CHOIX
-CHOIX="${CHOIX:-1}"
+read -rp "Service : 1) Resend  2) SMTP (Gmail ou autre)  3) Brevo [3] : " CHOIX
+CHOIX="${CHOIX:-3}"
 read -rp "Adresse qui enverra les courriels : " COURRIEL
 read -rp "Nom affiché comme expéditeur [Horaires] : " NOM
 NOM="${NOM:-Horaires}"
 
-if [ "$CHOIX" = "1" ]; then
+if [ "$CHOIX" = "3" ]; then
+  read -rsp "Clé API Brevo (commence par xkeysib-, rien ne s'affiche) : " CLE
+  echo
+  maj BREVO_API_KEY "$CLE"
+  maj SMTP_HOST ""
+elif [ "$CHOIX" = "1" ]; then
   read -rsp "Clé API Resend (commence par re_, rien ne s'affiche) : " CLE
   echo
   maj RESEND_API_KEY "$CLE"
+  maj BREVO_API_KEY ""
   maj SMTP_HOST ""
 else
+  maj BREVO_API_KEY ""
   read -rp "Serveur d'envoi (SMTP) [smtp.gmail.com] : " HOTE
   HOTE="${HOTE:-smtp.gmail.com}"
   read -rp "Port [465] : " PORT

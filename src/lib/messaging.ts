@@ -1,7 +1,7 @@
 import nodemailer from "nodemailer";
 
 /**
- * Envoi de courriels (SMTP, ex. Gmail, ou Resend) et de textos (Twilio).
+ * Envoi de courriels (Brevo, Resend ou SMTP) et de textos (Twilio).
  * Sans clés configurées, le message est écrit dans les journaux du serveur :
  * pratique en développement et pour l'essai.
  */
@@ -30,7 +30,28 @@ function smtpTransport() {
   return smtp;
 }
 
+/** « Nom <adresse> » -> { name, email } */
+export function parseSender(from: string): { name?: string; email: string } {
+  const m = from.match(/^\s*(.*?)\s*<([^>]+)>\s*$/);
+  return m ? { name: m[1] || undefined, email: m[2].trim() } : { email: from.trim() };
+}
+
 export async function sendEmail(msg: OutgoingEmail): Promise<void> {
+  const brevo = process.env.BREVO_API_KEY;
+  if (brevo && process.env.NODE_ENV !== "test") {
+    const res = await fetch("https://api.brevo.com/v3/smtp/email", {
+      method: "POST",
+      headers: { "api-key": brevo, "Content-Type": "application/json", Accept: "application/json" },
+      body: JSON.stringify({
+        sender: parseSender(process.env.EMAIL_FROM || ""),
+        to: [{ email: msg.to }],
+        subject: msg.subject,
+        textContent: msg.text,
+      }),
+    });
+    if (!res.ok) throw new Error(`Échec d'envoi du courriel (${res.status})`);
+    return;
+  }
   if (process.env.SMTP_HOST && process.env.SMTP_USER && process.env.NODE_ENV !== "test") {
     const user = process.env.SMTP_USER;
     await smtpTransport().sendMail({

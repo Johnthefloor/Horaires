@@ -36,7 +36,14 @@ les autres personnes entrent par invitation.
 
 Sans réglage, les invitations sont écrites dans les journaux (`docker compose logs app`).
 
-Courriels, le plus simple pour l'essai : un compte Gmail.
+Note : DigitalOcean bloque le SMTP (ports 25/465/587) sur les nouveaux comptes. Utiliser alors Brevo ou Resend,
+qui passent par le web.
+
+Brevo (le plus simple, sans DNS) : créer un compte gratuit (300 courriels/jour), ajouter l'adresse d'expéditeur
+dans « Senders » (confirmée par un code), créer une clé API dans « SMTP & API », puis lancer
+`bash /opt/horaires/deploiement/configurer-courriel.sh` (choix 3) et taper la clé sur le serveur.
+
+SMTP (si le serveur le permet), ex. un compte Gmail :
 1. Sur ce compte, activer la validation en deux étapes, puis créer un « mot de passe d'application »
    (https://myaccount.google.com/apppasswords).
 2. Sur le serveur : `bash /opt/horaires/deploiement/configurer-courriel.sh` et répondre aux questions.

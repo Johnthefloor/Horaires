@@ -102,3 +102,11 @@ describe("préférences d'avis", () => {
     expect(pushOutbox).toHaveLength(1);
   });
 });
+
+import { parseSender } from "@/lib/messaging";
+describe("parseSender", () => {
+  it("sépare le nom et l'adresse", () => {
+    expect(parseSender("Horaires Batiment B <horaire@batimentb.ca>")).toEqual({ name: "Horaires Batiment B", email: "horaire@batimentb.ca" });
+    expect(parseSender("horaire@batimentb.ca")).toEqual({ email: "horaire@batimentb.ca" });
+  });
+});
