@@ -8,7 +8,9 @@ beforeEach(async () => {
   const { outbox } = await import("@/lib/messaging");
   outbox.emails.length = 0;
   outbox.sms.length = 0;
+  const { pushOutbox } = await import("@/lib/push");
+  pushOutbox.length = 0;
   await db.$executeRawUnsafe(
-    'TRUNCATE "Notification", "Request", "TemplateShift", "WeekTemplate", "DayNote", "Shift", "AvailabilityException", "WeeklyAvailability", "Invitation", "EmployeePosition", "ManagedSection", "RestaurantAccess", "Position", "Section", "Restaurant", "Membership", "Organization", "Session", "LoginCode", "User" CASCADE',
+    'TRUNCATE "Message", "ConversationMember", "Conversation", "PushSubscription", "NotificationPref", "Notification", "Request", "TemplateShift", "WeekTemplate", "DayNote", "Shift", "AvailabilityException", "WeeklyAvailability", "Invitation", "EmployeePosition", "ManagedSection", "RestaurantAccess", "Position", "Section", "Restaurant", "Membership", "Organization", "Session", "LoginCode", "User" CASCADE',
   );
 });

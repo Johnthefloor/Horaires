@@ -8,6 +8,7 @@ export function RestaurantTabs({ restaurantId, showSettings }: { restaurantId: s
   const base = `/app/restaurants/${restaurantId}`;
   const tabs = [
     { href: `${base}/horaire`, label: "Horaire" },
+    { href: `${base}/calendrier`, label: "Calendrier" },
     { href: `${base}/demandes`, label: "Demandes" },
     { href: `${base}/equipe`, label: "Équipe" },
     { href: `${base}/postes`, label: "Sections et postes" },

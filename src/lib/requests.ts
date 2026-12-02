@@ -72,7 +72,7 @@ async function notifyManagers(restaurantId: string, sectionIds: string[], text: 
     (await db.membership.findMany({ where: { orgId: r.orgId, role: "OWNER" } })).forEach((o) => ids.add(o.userId));
   }
   for (const s of sectionIds) (await sectionManagerUserIds(restaurantId, s)).forEach((id) => ids.add(id));
-  await notify([...ids], text, `/app/restaurants/${restaurantId}/demandes`);
+  await notify([...ids], text, `/app/restaurants/${restaurantId}/demandes`, "REQUESTS");
 }
 
 export function canDecide(ctx: RestaurantContext, sectionIds: string[]): boolean {
@@ -151,6 +151,7 @@ export async function offerReplacement(ctx: RestaurantContext, shiftId: string) 
     colleagues.map((c) => c.membership.userId),
     `${me.name} cherche un remplaçant : ${await shiftLabel(shift.id)}.`,
     "/app/demandes",
+    "REQUESTS",
   );
   return req;
 }
@@ -176,11 +177,11 @@ export async function takeReplacement(ctx: RestaurantContext, requestId: string)
   if (await approvalRequired(ctx.restaurantId)) {
     await db.request.update({ where: { id: req.id }, data: { status: "PENDING", takerAccessId: accessId } });
     await notifyManagers(ctx.restaurantId, await requestSectionIds(req), `${taker.name} veut remplacer ${requester.name} : ${label}. À approuver.`);
-    await notify([requester.userId], `${taker.name} veut prendre votre quart (${label}). En attente du gérant.`, "/app/demandes");
+    await notify([requester.userId], `${taker.name} veut prendre votre quart (${label}). En attente du gérant.`, "/app/demandes", "REQUESTS");
     return { approved: false };
   }
   await applyTake(req, accessId);
-  await notify([requester.userId], `${taker.name} a pris votre quart : ${label}.`, "/app/demandes");
+  await notify([requester.userId], `${taker.name} a pris votre quart : ${label}.`, "/app/demandes", "REQUESTS");
   return { approved: true };
 }
 
@@ -236,7 +237,7 @@ export async function proposeSwap(ctx: RestaurantContext, myShiftId: string, the
   });
   const me = await userIdOfAccess(accessId);
   const colleague = await userIdOfAccess(theirs.accessId!);
-  await notify([colleague.userId], `${me.name} propose d'échanger son quart (${await shiftLabel(mine.id)}) contre le vôtre (${await shiftLabel(theirs.id)}).`, "/app/demandes");
+  await notify([colleague.userId], `${me.name} propose d'échanger son quart (${await shiftLabel(mine.id)}) contre le vôtre (${await shiftLabel(theirs.id)}).`, "/app/demandes", "REQUESTS");
   return req;
 }
 
@@ -267,11 +268,11 @@ export async function acceptSwap(ctx: RestaurantContext, requestId: string) {
   if (await approvalRequired(ctx.restaurantId)) {
     await db.request.update({ where: { id: req.id }, data: { status: "PENDING" } });
     await notifyManagers(ctx.restaurantId, await requestSectionIds(req), `Échange à approuver entre ${requester.name} et ${me.name}.`);
-    await notify([requester.userId], `${me.name} accepte l'échange. En attente du gérant.`, "/app/demandes");
+    await notify([requester.userId], `${me.name} accepte l'échange. En attente du gérant.`, "/app/demandes", "REQUESTS");
     return { approved: false };
   }
   await applySwap(req);
-  await notify([requester.userId], `${me.name} a accepté l'échange de quarts.`, "/app/demandes");
+  await notify([requester.userId], `${me.name} a accepté l'échange de quarts.`, "/app/demandes", "REQUESTS");
   return { approved: true };
 }
 
@@ -303,7 +304,7 @@ export async function decideRequest(ctx: RestaurantContext, requestId: string, a
     await db.request.update({ where: { id: req.id }, data: { status: "APPROVED", decidedById: ctx.userId, decidedAt: new Date() } });
   }
   const others = req.takerAccessId && req.takerAccessId !== req.requesterAccessId ? [(await userIdOfAccess(req.takerAccessId)).userId] : [];
-  await notify([requester.userId, ...others], `Votre demande (${REQUEST_LABEL[req.type].toLowerCase()}) a été ${word}.`, "/app/demandes");
+  await notify([requester.userId, ...others], `Votre demande (${REQUEST_LABEL[req.type].toLowerCase()}) a été ${word}.`, "/app/demandes", "REQUESTS");
 }
 
 export async function cancelRequest(ctx: RestaurantContext, requestId: string) {

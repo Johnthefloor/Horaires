@@ -26,13 +26,12 @@ export default async function MonHorairePage({ searchParams }: { searchParams: S
       ) : (
         <p className="muted">Aucun quart publié dans les 4 prochaines semaines.</p>
       )}
-      {restaurants.length > 0 && (
-        <div className="row">
+      <div className="row">
+        <Link className="btn secondary small" href="/app/calendrier">Voir mon année</Link>
           {restaurants.map(([id, name]) => (
             <Link key={id} className="btn secondary small" href={`/app/semaine/${id}`}>Horaire de l'équipe · {name}</Link>
           ))}
-        </div>
-      )}
+      </div>
       {shifts.map((s) => (
         <div key={s.id} className="shift-card" style={{ ["--pos" as string]: s.color }}>
           <div className="stack" style={{ gap: 2, flex: 1 }}>

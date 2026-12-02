@@ -3,11 +3,12 @@
 import Link from "next/link";
 import { usePathname } from "next/navigation";
 
-export function AppNav({ unread, pendingOffers }: { unread: number; pendingOffers: number }) {
+export function AppNav({ unread, pendingOffers, unreadMessages }: { unread: number; pendingOffers: number; unreadMessages: number }) {
   const pathname = usePathname();
   const items = [
     { href: "/app/horaire", label: "Mon horaire" },
     { href: "/app/demandes", label: "Demandes", badge: pendingOffers },
+    { href: "/app/messages", label: "Messages", badge: unreadMessages },
     { href: "/app/disponibilites", label: "Disponibilités" },
     { href: "/app/notifications", label: "Avis", badge: unread },
     { href: "/app", label: "Restaurants", exact: true },

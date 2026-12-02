@@ -23,6 +23,10 @@ model User {
   weeklyAvailability     WeeklyAvailability[]
   availabilityExceptions AvailabilityException[]
   notifications          Notification[]
+  notificationPrefs      NotificationPref[]
+  pushSubscriptions      PushSubscription[]
+  conversations          ConversationMember[]
+  messages               Message[]
 }
 
 model Session {
@@ -103,6 +107,7 @@ model Restaurant {
   dayNotes            DayNote[]
   templates           WeekTemplate[]
   requests            Request[]
+  conversations       Conversation[]
 
   @@index([orgId])
 }
@@ -342,14 +347,94 @@ model Request {
   @@index([restaurantId, status])
 }
 
+enum NotificationCategory {
+  SCHEDULE // horaire publié ou modifié
+  REQUESTS // remplacements, échanges, congés
+  MESSAGES // conversations
+}
+
 model Notification {
   id        String    @id @default(cuid())
   userId    String
   user      User      @relation(fields: [userId], references: [id], onDelete: Cascade)
+  category  NotificationCategory @default(SCHEDULE)
   text      String
   link      String?
   readAt    DateTime?
   createdAt DateTime  @default(now())
 
   @@index([userId, readAt])
+}
+
+/// Choix de la personne : par catégorie, recevoir un courriel et/ou une notification sur le cellulaire.
+/// L'avis dans l'app est toujours créé. Sans ligne, les valeurs par défaut s'appliquent (voir notifications.ts).
+model NotificationPref {
+  userId   String
+  user     User                 @relation(fields: [userId], references: [id], onDelete: Cascade)
+  category NotificationCategory
+  email    Boolean
+  push     Boolean
+
+  @@id([userId, category])
+}
+
+/// Abonnement aux notifications de l'app installée (Web Push), un par appareil.
+model PushSubscription {
+  id        String   @id @default(cuid())
+  userId    String
+  user      User     @relation(fields: [userId], references: [id], onDelete: Cascade)
+  endpoint  String   @unique
+  p256dh    String
+  auth      String
+  createdAt DateTime @default(now())
+
+  @@index([userId])
+}
+
+enum ConversationKind {
+  DIRECT  // deux personnes
+  TEAM    // tout le restaurant
+  SECTION // une section (ex. la cuisine)
+}
+
+model Conversation {
+  id            String           @id @default(cuid())
+  restaurantId  String
+  restaurant    Restaurant       @relation(fields: [restaurantId], references: [id], onDelete: Cascade)
+  kind          ConversationKind
+  /// Clé unique : "team:<restaurant>", "section:<section>" ou "direct:<restaurant>:<user1>:<user2>"
+  key           String           @unique
+  sectionId     String?
+  title         String?
+  lastMessageAt DateTime         @default(now())
+  createdAt     DateTime         @default(now())
+  members       ConversationMember[]
+  messages      Message[]
+
+  @@index([restaurantId, lastMessageAt])
+}
+
+/// Pour DIRECT : les deux personnes. Pour TEAM et SECTION : les membres viennent des accès;
+/// une ligne est créée au besoin pour retenir ce que la personne a lu.
+model ConversationMember {
+  conversationId String
+  conversation   Conversation @relation(fields: [conversationId], references: [id], onDelete: Cascade)
+  userId         String
+  user           User         @relation(fields: [userId], references: [id], onDelete: Cascade)
+  lastReadAt     DateTime?
+
+  @@id([conversationId, userId])
+  @@index([userId])
+}
+
+model Message {
+  id             String       @id @default(cuid())
+  conversationId String
+  conversation   Conversation @relation(fields: [conversationId], references: [id], onDelete: Cascade)
+  authorId       String
+  author         User         @relation(fields: [authorId], references: [id], onDelete: Cascade)
+  body           String
+  createdAt      DateTime     @default(now())
+
+  @@index([conversationId, createdAt])
 }

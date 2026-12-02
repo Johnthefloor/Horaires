@@ -5,6 +5,8 @@ export const metadata: Metadata = {
   title: "Horaires",
   description: "Horaires simples pour restaurants",
   manifest: "/manifest.webmanifest",
+  icons: { icon: "/icon.svg", apple: "/apple-touch-icon.png" },
+  appleWebApp: { capable: true, title: "Horaires", statusBarStyle: "default" },
 };
 
 export const viewport: Viewport = { themeColor: "#0f5e57", width: "device-width", initialScale: 1 };
