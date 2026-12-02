@@ -1,0 +1,320 @@
+import type { EmployeeVisibility, RestaurantRole } from "@prisma/client";
+import { db } from "./db";
+import { hashPassword } from "./auth-core";
+import {
+  ForbiddenError,
+  canManageRestaurant,
+  canManageSection,
+  manageableSectionIds,
+  type RestaurantContext,
+} from "./permissions";
+
+export class ValidationError extends Error {}
+
+/** Sections et postes proposés à la création d'un restaurant. Le gérant peut tout changer. */
+export const DEFAULT_SECTIONS: { name: string; color: string; positions: { name: string; color: string }[] }[] = [
+  {
+    name: "Salle",
+    color: "#2F6FA8",
+    positions: [
+      { name: "Serveur", color: "#2F6FA8" },
+      { name: "Hôtesse", color: "#B0417A" },
+    ],
+  },
+  {
+    name: "Bar",
+    color: "#6B4BA8",
+    positions: [
+      { name: "Barman", color: "#6B4BA8" },
+      { name: "Aide-bar", color: "#8A6CC0" },
+    ],
+  },
+  {
+    name: "Cuisine",
+    color: "#B5561C",
+    positions: [
+      { name: "Chef", color: "#9A3412" },
+      { name: "Sous-chef", color: "#B5561C" },
+      { name: "Cuisinier", color: "#C2700F" },
+      { name: "Commis", color: "#A68A0A" },
+      { name: "Plongeur", color: "#5F6B76" },
+    ],
+  },
+];
+
+const COLOR_RE = /^#[0-9a-fA-F]{6}$/;
+
+function cleanName(name: string, what: string): string {
+  const n = name.trim().replace(/\s+/g, " ");
+  if (!n) throw new ValidationError(`Le nom ${what} est obligatoire.`);
+  if (n.length > 60) throw new ValidationError(`Le nom ${what} est trop long.`);
+  return n;
+}
+
+function cleanColor(color: string | undefined, fallback: string): string {
+  if (!color) return fallback;
+  if (!COLOR_RE.test(color)) throw new ValidationError("Couleur invalide.");
+  return color;
+}
+
+/** Inscription d'un nouveau client : crée l'organisation et son propriétaire. */
+export async function createOrganizationWithOwner(input: {
+  orgName: string;
+  ownerName: string;
+  email: string;
+  password: string;
+}) {
+  const orgName = cleanName(input.orgName, "de l'entreprise");
+  const ownerName = cleanName(input.ownerName, "du propriétaire");
+  const existing = await db.user.findUnique({ where: { email: input.email } });
+  if (existing) throw new ValidationError("Un compte existe déjà avec ce courriel. Connectez-vous.");
+  const passwordHash = await hashPassword(input.password);
+  return db.$transaction(async (tx) => {
+    const user = await tx.user.create({ data: { name: ownerName, email: input.email, passwordHash } });
+    const org = await tx.organization.create({ data: { name: orgName } });
+    await tx.membership.create({ data: { orgId: org.id, userId: user.id, role: "OWNER" } });
+    return { user, org };
+  });
+}
+
+/** Restaurants visibles par l'utilisateur, avec son rôle dans chacun. */
+export async function listRestaurantsForUser(userId: string) {
+  const memberships = await db.membership.findMany({
+    where: { userId },
+    include: {
+      org: { include: { restaurants: { orderBy: { name: "asc" } } } },
+      access: { where: { active: true }, include: { restaurant: true } },
+    },
+  });
+  const rows: { id: string; name: string; orgId: string; orgName: string; role: RestaurantRole | "OWNER" }[] = [];
+  for (const m of memberships) {
+    if (m.role === "OWNER") {
+      for (const r of m.org.restaurants) rows.push({ id: r.id, name: r.name, orgId: m.orgId, orgName: m.org.name, role: "OWNER" });
+    } else {
+      for (const a of m.access) rows.push({ id: a.restaurant.id, name: a.restaurant.name, orgId: m.orgId, orgName: m.org.name, role: a.role });
+    }
+  }
+  return { rows, ownedOrgIds: memberships.filter((m) => m.role === "OWNER").map((m) => m.orgId) };
+}
+
+/** Seul le propriétaire crée un restaurant. Les sections et postes par défaut sont ajoutés. */
+export async function createRestaurant(userId: string, orgId: string, name: string) {
+  const membership = await db.membership.findUnique({ where: { orgId_userId: { orgId, userId } } });
+  if (membership?.role !== "OWNER") throw new ForbiddenError("Seul le propriétaire peut ajouter un restaurant.");
+  const clean = cleanName(name, "du restaurant");
+  return db.$transaction(async (tx) => {
+    const restaurant = await tx.restaurant.create({ data: { orgId, name: clean } });
+    for (const [i, s] of DEFAULT_SECTIONS.entries()) {
+      const section = await tx.section.create({
+        data: { restaurantId: restaurant.id, name: s.name, color: s.color, sortOrder: i },
+      });
+      for (const [j, p] of s.positions.entries()) {
+        await tx.position.create({
+          data: { restaurantId: restaurant.id, sectionId: section.id, name: p.name, color: p.color, sortOrder: j },
+        });
+      }
+    }
+    return restaurant;
+  });
+}
+
+export type RestaurantSettingsInput = {
+  name?: string;
+  timeStepMinutes?: number;
+  showEndTime?: boolean;
+  employeeVisibility?: EmployeeVisibility;
+  replacementApproval?: boolean;
+  weekStartsOn?: number;
+};
+
+export async function updateRestaurantSettings(ctx: RestaurantContext, input: RestaurantSettingsInput) {
+  if (!canManageRestaurant(ctx)) throw new ForbiddenError("Seuls le propriétaire et les gérants changent les réglages.");
+  if (input.timeStepMinutes !== undefined && ![5, 15, 60].includes(input.timeStepMinutes)) {
+    throw new ValidationError("Le pas des heures doit être 5, 15 ou 60 minutes.");
+  }
+  if (input.weekStartsOn !== undefined && ![0, 1].includes(input.weekStartsOn)) {
+    throw new ValidationError("La semaine commence le dimanche ou le lundi.");
+  }
+  return db.restaurant.update({
+    where: { id: ctx.restaurantId },
+    data: { ...input, name: input.name === undefined ? undefined : cleanName(input.name, "du restaurant") },
+  });
+}
+
+export async function getRestaurantStructure(ctx: RestaurantContext) {
+  const restaurant = await db.restaurant.findUniqueOrThrow({
+    where: { id: ctx.restaurantId },
+    include: {
+      sections: {
+        orderBy: [{ sortOrder: "asc" }, { name: "asc" }],
+        include: { positions: { orderBy: [{ archived: "asc" }, { sortOrder: "asc" }, { name: "asc" }] } },
+      },
+    },
+  });
+  const manageable = new Set(manageableSectionIds(ctx, restaurant.sections.map((s) => s.id)));
+  return {
+    ...restaurant,
+    sections: restaurant.sections.map((s) => ({ ...s, canManage: manageable.has(s.id) })),
+  };
+}
+
+// --- Sections (propriétaire et gérants) ---
+
+export async function createSection(ctx: RestaurantContext, input: { name: string; color?: string }) {
+  if (!canManageRestaurant(ctx)) throw new ForbiddenError("Seuls le propriétaire et les gérants créent des sections.");
+  const name = cleanName(input.name, "de la section");
+  const count = await db.section.count({ where: { restaurantId: ctx.restaurantId } });
+  try {
+    return await db.section.create({
+      data: { restaurantId: ctx.restaurantId, name, color: cleanColor(input.color, "#5B6B7A"), sortOrder: count },
+    });
+  } catch {
+    throw new ValidationError("Une section porte déjà ce nom.");
+  }
+}
+
+export async function updateSection(ctx: RestaurantContext, sectionId: string, input: { name?: string; color?: string }) {
+  if (!canManageRestaurant(ctx)) throw new ForbiddenError("Seuls le propriétaire et les gérants modifient les sections.");
+  await assertSectionInRestaurant(ctx, sectionId);
+  try {
+    return await db.section.update({
+      where: { id: sectionId },
+      data: {
+        name: input.name === undefined ? undefined : cleanName(input.name, "de la section"),
+        color: input.color === undefined ? undefined : cleanColor(input.color, "#5B6B7A"),
+      },
+    });
+  } catch {
+    throw new ValidationError("Une section porte déjà ce nom.");
+  }
+}
+
+export async function deleteSection(ctx: RestaurantContext, sectionId: string) {
+  if (!canManageRestaurant(ctx)) throw new ForbiddenError("Seuls le propriétaire et les gérants suppriment des sections.");
+  await assertSectionInRestaurant(ctx, sectionId);
+  const positions = await db.position.count({ where: { sectionId } });
+  if (positions > 0) throw new ValidationError("Déplacez ou supprimez d'abord les postes de cette section.");
+  await db.section.delete({ where: { id: sectionId } });
+}
+
+// --- Postes (gérants, ou chef pour ses sections) ---
+
+export async function createPosition(ctx: RestaurantContext, input: { sectionId: string; name: string; color?: string }) {
+  await assertSectionInRestaurant(ctx, input.sectionId);
+  if (!canManageSection(ctx, input.sectionId)) throw new ForbiddenError("Vous ne gérez pas cette section.");
+  const name = cleanName(input.name, "du poste");
+  const count = await db.position.count({ where: { sectionId: input.sectionId } });
+  try {
+    return await db.position.create({
+      data: {
+        restaurantId: ctx.restaurantId,
+        sectionId: input.sectionId,
+        name,
+        color: cleanColor(input.color, "#2F6FA8"),
+        sortOrder: count,
+      },
+    });
+  } catch {
+    throw new ValidationError("Un poste porte déjà ce nom dans ce restaurant.");
+  }
+}
+
+export async function updatePosition(
+  ctx: RestaurantContext,
+  positionId: string,
+  input: { name?: string; color?: string; sectionId?: string; archived?: boolean },
+) {
+  const position = await db.position.findFirst({ where: { id: positionId, restaurantId: ctx.restaurantId } });
+  if (!position) throw new ValidationError("Poste introuvable.");
+  if (!canManageSection(ctx, position.sectionId)) throw new ForbiddenError("Vous ne gérez pas cette section.");
+  if (input.sectionId && input.sectionId !== position.sectionId) {
+    await assertSectionInRestaurant(ctx, input.sectionId);
+    if (!canManageSection(ctx, input.sectionId)) throw new ForbiddenError("Vous ne gérez pas la section de destination.");
+  }
+  try {
+    return await db.position.update({
+      where: { id: positionId },
+      data: {
+        name: input.name === undefined ? undefined : cleanName(input.name, "du poste"),
+        color: input.color === undefined ? undefined : cleanColor(input.color, position.color),
+        sectionId: input.sectionId,
+        archived: input.archived,
+      },
+    });
+  } catch {
+    throw new ValidationError("Un poste porte déjà ce nom dans ce restaurant.");
+  }
+}
+
+async function assertSectionInRestaurant(ctx: RestaurantContext, sectionId: string) {
+  const s = await db.section.findFirst({ where: { id: sectionId, restaurantId: ctx.restaurantId } });
+  if (!s) throw new ValidationError("Section introuvable.");
+  return s;
+}
+
+// --- Équipe ---
+
+/**
+ * Membres du restaurant. Le taux horaire n'est retourné qu'à ceux qui gèrent
+ * une section où l'employé a un poste (ou tout le restaurant).
+ */
+export async function listTeam(ctx: RestaurantContext) {
+  const access = await db.restaurantAccess.findMany({
+    where: { restaurantId: ctx.restaurantId },
+    include: {
+      membership: { include: { user: true } },
+      positions: { include: { position: true } },
+      managedSections: { include: { section: true } },
+    },
+    orderBy: { membership: { user: { name: "asc" } } },
+  });
+  const full = canManageRestaurant(ctx);
+  return access.map((a) => {
+    const sectionIds = a.positions.map((p) => p.position.sectionId);
+    const canEdit = full || (a.role === "EMPLOYEE" && sectionIds.length > 0 && sectionIds.every((id) => canManageSection(ctx, id)));
+    return {
+      accessId: a.id,
+      userId: a.membership.userId,
+      name: a.membership.user.name,
+      email: a.membership.user.email,
+      phone: a.membership.user.phone,
+      role: a.role,
+      active: a.active,
+      positions: a.positions.map((p) => ({ id: p.position.id, name: p.position.name, color: p.position.color })),
+      managedSections: a.managedSections.map((m) => ({ id: m.section.id, name: m.section.name })),
+      hourlyRateCents: canEdit ? a.hourlyRateCents : undefined,
+      canEdit,
+    };
+  });
+}
+
+export async function updateTeamMember(
+  ctx: RestaurantContext,
+  accessId: string,
+  input: { positionIds?: string[]; hourlyRateCents?: number | null; active?: boolean },
+) {
+  const team = await listTeam(ctx);
+  const member = team.find((m) => m.accessId === accessId);
+  if (!member) throw new ValidationError("Membre introuvable.");
+  if (!member.canEdit) throw new ForbiddenError("Vous ne pouvez pas modifier ce membre.");
+  if (input.hourlyRateCents != null && (input.hourlyRateCents < 0 || input.hourlyRateCents > 50_000)) {
+    throw new ValidationError("Taux horaire invalide.");
+  }
+  await db.$transaction(async (tx) => {
+    if (input.positionIds) {
+      const positions = await tx.position.findMany({
+        where: { id: { in: input.positionIds }, restaurantId: ctx.restaurantId },
+      });
+      if (positions.length !== input.positionIds.length) throw new ValidationError("Poste invalide.");
+      if (positions.some((p) => !canManageSection(ctx, p.sectionId))) {
+        throw new ForbiddenError("Vous ne gérez pas la section d'un de ces postes.");
+      }
+      await tx.employeePosition.deleteMany({ where: { accessId } });
+      await tx.employeePosition.createMany({ data: positions.map((p) => ({ accessId, positionId: p.id })) });
+    }
+    await tx.restaurantAccess.update({
+      where: { id: accessId },
+      data: { hourlyRateCents: input.hourlyRateCents, active: input.active },
+    });
+  });
+}

@@ -1,0 +1,195 @@
+// Modèle de données de l'app d'horaires.
+// Une Organisation = un client (le propriétaire et ses restaurants).
+// Toutes les données d'un restaurant sont rattachées à son organisation.
+
+generator client {
+  provider = "prisma-client-js"
+}
+
+datasource db {
+  provider = "postgresql"
+  url      = env("DATABASE_URL")
+}
+
+model User {
+  id           String       @id @default(cuid())
+  name         String
+  email        String?      @unique
+  phone        String?      @unique // format E.164, ex. +15145551234
+  passwordHash String?
+  createdAt    DateTime     @default(now())
+  memberships  Membership[]
+  sessions     Session[]
+}
+
+model Session {
+  id        String   @id @default(cuid())
+  tokenHash String   @unique
+  userId    String
+  user      User     @relation(fields: [userId], references: [id], onDelete: Cascade)
+  expiresAt DateTime
+  createdAt DateTime @default(now())
+
+  @@index([userId])
+}
+
+// Code à usage unique envoyé par texto pour se connecter sans mot de passe.
+model LoginCode {
+  id        String   @id @default(cuid())
+  phone     String
+  codeHash  String
+  attempts  Int      @default(0)
+  expiresAt DateTime
+  usedAt    DateTime?
+  createdAt DateTime @default(now())
+
+  @@index([phone])
+}
+
+model Organization {
+  id          String       @id @default(cuid())
+  name        String
+  createdAt   DateTime     @default(now())
+  memberships Membership[]
+  restaurants Restaurant[]
+  invitations Invitation[]
+}
+
+enum OrgRole {
+  OWNER // propriétaire : tous les droits sur l'organisation
+  MEMBER // gérant, chef ou employé : droits définis par restaurant
+}
+
+model Membership {
+  id        String             @id @default(cuid())
+  orgId     String
+  org       Organization       @relation(fields: [orgId], references: [id], onDelete: Cascade)
+  userId    String
+  user      User               @relation(fields: [userId], references: [id], onDelete: Cascade)
+  role      OrgRole            @default(MEMBER)
+  createdAt DateTime           @default(now())
+  access    RestaurantAccess[]
+
+  @@unique([orgId, userId])
+}
+
+enum EmployeeVisibility {
+  SECTION // l'employé voit l'horaire de sa section
+  RESTAURANT // l'employé voit tout le restaurant
+}
+
+model Restaurant {
+  id                  String             @id @default(cuid())
+  orgId               String
+  org                 Organization       @relation(fields: [orgId], references: [id], onDelete: Cascade)
+  name                String
+  timezone            String             @default("America/Toronto")
+  // Réglages choisis par le gérant
+  timeStepMinutes     Int                @default(15) // 5, 15 ou 60
+  showEndTime         Boolean            @default(true)
+  employeeVisibility  EmployeeVisibility @default(SECTION)
+  replacementApproval Boolean            @default(true)
+  weekStartsOn        Int                @default(1) // 0 = dimanche, 1 = lundi
+  createdAt           DateTime           @default(now())
+  sections            Section[]
+  positions           Position[]
+  access              RestaurantAccess[]
+  invitations         Invitation[]
+
+  @@index([orgId])
+}
+
+model Section {
+  id           String          @id @default(cuid())
+  restaurantId String
+  restaurant   Restaurant      @relation(fields: [restaurantId], references: [id], onDelete: Cascade)
+  name         String
+  color        String          @default("#5B6B7A")
+  sortOrder    Int             @default(0)
+  createdAt    DateTime        @default(now())
+  positions    Position[]
+  managers     ManagedSection[]
+
+  @@unique([restaurantId, name])
+}
+
+model Position {
+  id           String             @id @default(cuid())
+  restaurantId String
+  restaurant   Restaurant         @relation(fields: [restaurantId], references: [id], onDelete: Cascade)
+  sectionId    String
+  section      Section            @relation(fields: [sectionId], references: [id], onDelete: Restrict)
+  name         String
+  color        String             @default("#2F6FA8")
+  sortOrder    Int                @default(0)
+  archived     Boolean            @default(false)
+  createdAt    DateTime           @default(now())
+  employees    EmployeePosition[]
+
+  @@unique([restaurantId, name])
+}
+
+enum RestaurantRole {
+  MANAGER // gérant : toutes les sections du restaurant
+  SECTION_LEAD // chef ou responsable : seulement ses sections
+  EMPLOYEE
+}
+
+// Accès d'un membre à un restaurant. Un employé peut en avoir plusieurs,
+// avec un rôle et un taux horaire différents dans chacun.
+model RestaurantAccess {
+  id             String             @id @default(cuid())
+  membershipId   String
+  membership     Membership         @relation(fields: [membershipId], references: [id], onDelete: Cascade)
+  restaurantId   String
+  restaurant     Restaurant         @relation(fields: [restaurantId], references: [id], onDelete: Cascade)
+  role           RestaurantRole     @default(EMPLOYEE)
+  hourlyRateCents Int?              // visible seulement par les gérants
+  active         Boolean            @default(true)
+  createdAt      DateTime           @default(now())
+  managedSections ManagedSection[]
+  positions      EmployeePosition[]
+
+  @@unique([membershipId, restaurantId])
+  @@index([restaurantId])
+}
+
+model ManagedSection {
+  accessId  String
+  access    RestaurantAccess @relation(fields: [accessId], references: [id], onDelete: Cascade)
+  sectionId String
+  section   Section          @relation(fields: [sectionId], references: [id], onDelete: Cascade)
+
+  @@id([accessId, sectionId])
+}
+
+model EmployeePosition {
+  accessId   String
+  access     RestaurantAccess @relation(fields: [accessId], references: [id], onDelete: Cascade)
+  positionId String
+  position   Position         @relation(fields: [positionId], references: [id], onDelete: Cascade)
+
+  @@id([accessId, positionId])
+}
+
+model Invitation {
+  id           String         @id @default(cuid())
+  tokenHash    String         @unique
+  orgId        String
+  org          Organization   @relation(fields: [orgId], references: [id], onDelete: Cascade)
+  restaurantId String
+  restaurant   Restaurant     @relation(fields: [restaurantId], references: [id], onDelete: Cascade)
+  name         String
+  email        String?
+  phone        String?
+  role         RestaurantRole @default(EMPLOYEE)
+  sectionIds   String[]       // sections gérées (rôle SECTION_LEAD)
+  positionIds  String[]       // postes de l'employé
+  hourlyRateCents Int?
+  invitedById  String
+  expiresAt    DateTime
+  acceptedAt   DateTime?
+  createdAt    DateTime       @default(now())
+
+  @@index([restaurantId])
+}
