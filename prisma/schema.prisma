@@ -455,3 +455,14 @@ model AuditLog {
   @@index([orgId, createdAt])
   @@index([restaurantId, createdAt])
 }
+
+// Copie automatique d'un restaurant (chaque nuit, gardée 8 jours), pour revenir en arrière.
+model RestaurantSnapshot {
+  id           String   @id @default(cuid())
+  restaurantId String
+  kind         String // "auto" (chaque nuit) ou "avant-retour" (prise juste avant un retour en arrière)
+  data         Json
+  createdAt    DateTime @default(now())
+
+  @@index([restaurantId, createdAt])
+}

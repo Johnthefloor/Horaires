@@ -2,6 +2,9 @@ import type { EmployeeVisibility, RestaurantRole } from "@prisma/client";
 import { db } from "./db";
 import { hashPassword } from "./auth-core";
 import { audit } from "./audit";
+import { normalizeEmail } from "./email";
+import { sendEmail, sendSms } from "./messaging";
+import { formatPhone, normalizePhone } from "./phone";
 import {
   ForbiddenError,
   canManageRestaurant,
@@ -360,4 +363,48 @@ export async function updateTeamMember(
       after: { active: input.active ?? before.active, hourlyRateCents: input.hourlyRateCents === undefined ? before.hourlyRateCents : input.hourlyRateCents, positionIds: input.positionIds ?? null },
     });
   }
+}
+
+/**
+ * Corrige le nom, le courriel ou le cellulaire d'un membre (ex. une faute à l'invitation).
+ * Le propriétaire peut corriger tout le monde; un gérant ou un responsable, les employés qu'il gère.
+ * Refusé si la personne a aussi un compte chez une autre entreprise : c'est alors à elle de changer ses coordonnées.
+ * L'ancienne adresse est avertie du changement, pour qu'on ne puisse pas détourner un compte en silence.
+ */
+export async function updateMemberContact(
+  ctx: RestaurantContext,
+  accessId: string,
+  input: { name: string; email?: string; phone?: string },
+) {
+  const member = (await listTeam(ctx)).find((m) => m.accessId === accessId);
+  if (!member) throw new ValidationError("Membre introuvable.");
+  if (!member.canEdit || (!canManageRestaurant(ctx) && member.role !== "EMPLOYEE") || (member.role === "MANAGER" && ctx.orgRole !== "OWNER")) {
+    throw new ForbiddenError("Vous ne pouvez pas modifier les coordonnées de ce membre.");
+  }
+  const user = await db.user.findUniqueOrThrow({ where: { id: member.userId }, include: { memberships: true } });
+  if (user.memberships.some((m) => m.orgId !== ctx.orgId)) {
+    throw new ValidationError("Cette personne utilise aussi l'app ailleurs : elle doit changer ses coordonnées elle-même.");
+  }
+  const name = cleanName(input.name, "de la personne");
+  const email = input.email?.trim() ? normalizeEmail(input.email) : null;
+  const phone = input.phone?.trim() ? normalizePhone(input.phone) : null;
+  if (input.email?.trim() && !email) throw new ValidationError("Courriel invalide.");
+  if (input.phone?.trim() && !phone) throw new ValidationError("Numéro de cellulaire invalide.");
+  if (!email && !phone) throw new ValidationError("Gardez au moins un courriel ou un cellulaire.");
+  const taken = await db.user.findFirst({
+    where: { id: { not: user.id }, OR: [...(email ? [{ email }] : []), ...(phone ? [{ phone }] : [])] },
+  });
+  if (taken) throw new ValidationError("Ce courriel ou ce cellulaire est déjà utilisé par un autre compte.");
+
+  await db.user.update({ where: { id: user.id }, data: { name, email, phone } });
+
+  const changes: string[] = [];
+  if (name !== user.name) changes.push(`le nom (${user.name} devient ${name})`);
+  if (email !== user.email) changes.push(`le courriel (${user.email ?? "aucun"} devient ${email ?? "aucun"})`);
+  if (phone !== user.phone) changes.push(`le cellulaire (${user.phone ? formatPhone(user.phone) : "aucun"} devient ${phone ? formatPhone(phone) : "aucun"})`);
+  if (!changes.length) return;
+  const notice = `Les coordonnées de votre compte d'horaires ont été modifiées par votre gestionnaire. Si ce n'est pas normal, parlez-en au propriétaire du restaurant.`;
+  if (user.email && user.email !== email) await sendEmail({ to: user.email, subject: "Votre courriel a été changé", text: notice }).catch(() => {});
+  if (user.phone && user.phone !== phone) await sendSms({ to: user.phone, body: notice }).catch(() => {});
+  await audit(ctx, "team.contact", `a corrigé ${changes.join(", ")} de ${name}`, { accessId, before: { name: user.name, email: user.email, phone: user.phone }, after: { name, email, phone } });
 }

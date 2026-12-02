@@ -64,3 +64,75 @@ describe("journal du propriétaire", () => {
     expect(toCsv([["=HYPERLINK(1)", "a,b"]])).toBe("﻿'=HYPERLINK(1),\"a,b\"\r\n");
   });
 });
+
+describe("corriger une fiche", () => {
+  it("corrige une invitation mal adressée : nouveau lien à la bonne adresse, l'ancien ne marche plus", async () => {
+    const { createInvitation, listPendingInvitations, updateInvitation, acceptInvitation, cancelInvitation } = await import("@/lib/invitations");
+    const { outbox } = await import("@/lib/messaging");
+    const t = await setup();
+    const { invitation, url } = await createInvitation(t.gerant, { name: "Marc", email: "marc@tset.ca", role: "EMPLOYEE", positionIds: [t.serveur.id] });
+    const fixed = await updateInvitation(t.gerant, invitation.id, { name: "Marc-André", email: "marc@test.ca" });
+    expect(outbox.emails.at(-1)?.to).toBe("marc@test.ca");
+    await expect(acceptInvitation(url.split("/invitation/")[1], { password: "motdepasse1" })).rejects.toThrow();
+    const pending = await listPendingInvitations(t.gerant);
+    expect(pending.map((p) => [p.name, p.email, p.positionIds])).toEqual([["Marc-André", "marc@test.ca", [t.serveur.id]]]);
+    await cancelInvitation(t.gerant, fixed.invitation.id);
+    expect(await listPendingInvitations(t.gerant)).toHaveLength(0);
+  });
+
+  it("le gérant corrige le courriel d'un employé; l'ancienne adresse est avertie", async () => {
+    const { updateMemberContact } = await import("@/lib/restaurants");
+    const { outbox } = await import("@/lib/messaging");
+    const t = await setup();
+    await updateMemberContact(t.gerant, t.julie.accessId!, { name: "Julie Roy", email: "julie.roy@test.ca", phone: "514 555-1234" });
+    const julie = (await listTeam(t.ownerCtx)).find((m) => m.accessId === t.julie.accessId)!;
+    expect(julie).toMatchObject({ name: "Julie Roy", email: "julie.roy@test.ca", phone: "+15145551234" });
+    expect(outbox.emails.at(-1)?.to).toBe("julie@test.ca");
+    // Un gérant ne change pas les coordonnées d'un autre gérant; le propriétaire, oui.
+    const autre = await inviteAndAccept(t.ownerCtx, { name: "Paul", email: "paul@test.ca", role: "MANAGER" });
+    await expect(updateMemberContact(t.gerant, autre.accessId!, { name: "Paul", email: "moi@test.ca" })).rejects.toThrow(ForbiddenError);
+    await updateMemberContact(t.ownerCtx, autre.accessId!, { name: "Paul B", email: "paul@test.ca" });
+    await expect(updateMemberContact(t.ownerCtx, t.julie.accessId!, { name: "Julie", email: "paul@test.ca" })).rejects.toThrow(/déjà utilisé/);
+  });
+});
+
+describe("retour en arrière", () => {
+  it("remet l'horaire, l'équipe et les postes comme dans la copie de nuit, et le retour s'annule", async () => {
+    const { runNightlySnapshots, listSnapshots, restoreSnapshot } = await import("@/lib/snapshots");
+    const { createPosition, updateSection } = await import("@/lib/restaurants");
+    const { db } = await import("@/lib/db");
+    const t = await setup();
+    const keep = await createShift(t.ownerCtx, { date: MONDAY, positionId: t.serveur.id, startMinute: 960, endMinute: null, accessId: t.julie.accessId });
+    expect(await runNightlySnapshots()).toBe(1);
+    expect(await runNightlySnapshots()).toBe(0); // une seule par jour
+
+    // Le gérant défait tout.
+    await deleteShift(t.gerant, keep.id);
+    const extra = await createShift(t.gerant, { date: MONDAY, positionId: t.serveur.id, startMinute: 600, endMinute: 900 });
+    await updateTeamMember(t.gerant, t.julie.accessId!, { active: false, hourlyRateCents: 100 });
+    const salle = await sectionByName(t.restaurant.id, "Salle");
+    await updateSection(t.gerant, salle.id, { name: "Terrasse" });
+    await createPosition(t.gerant, { sectionId: salle.id, name: "Sommelier" });
+    const nouveau = await inviteAndAccept(t.gerant, { name: "Nouveau", email: "nouveau@test.ca", role: "EMPLOYEE", positionIds: [t.serveur.id] });
+
+    const [nuit] = await listSnapshots(t.ownerCtx);
+    await expect(restoreSnapshot(t.gerant, nuit.id)).rejects.toThrow(ForbiddenError);
+    await restoreSnapshot(t.ownerCtx, nuit.id);
+
+    const shifts = await db.shift.findMany({ where: { restaurantId: t.restaurant.id } });
+    expect(shifts.map((s) => [s.id, s.accessId])).toEqual([[keep.id, t.julie.accessId]]);
+    expect(shifts.find((s) => s.id === extra.id)).toBeUndefined();
+    const team = await listTeam(t.ownerCtx);
+    expect(team.find((m) => m.name === "Julie")).toMatchObject({ active: true, hourlyRateCents: 1650 });
+    expect(team.find((m) => m.accessId === nouveau.accessId)?.active).toBe(false);
+    expect((await db.section.findUniqueOrThrow({ where: { id: salle.id } })).name).toBe("Salle");
+    expect(await db.position.findFirst({ where: { restaurantId: t.restaurant.id, name: "Sommelier" } })).toBeNull();
+    expect((await listAudit(t.ownerCtx))[0].action).toBe("backup.restore");
+
+    // Annuler le retour : la copie « avant-retour » contient l'état défait.
+    const avant = (await listSnapshots(t.ownerCtx)).find((s) => s.kind === "avant-retour")!;
+    await restoreSnapshot(t.ownerCtx, avant.id);
+    expect((await db.shift.findMany({ where: { restaurantId: t.restaurant.id } })).map((s) => s.id)).toEqual([extra.id]);
+    expect((await db.section.findUniqueOrThrow({ where: { id: salle.id } })).name).toBe("Terrasse");
+  });
+});
