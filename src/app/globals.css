@@ -238,3 +238,32 @@ a.bigday:hover { outline: 2px solid var(--accent); }
   .tabs { margin-bottom: 10px; }
   .tabs a { padding: 6px 10px; }
 }
+
+/* --- Installation de l'app --- */
+.inst { border-top: 4px solid var(--warm); }
+.inst-big { font-size: 1.15rem; font-weight: 700; margin: 0; }
+.inst-btn { min-height: 56px; font-size: 1.1rem; width: 100%; }
+.inst-steps { margin: 0; padding-left: 22px; display: grid; gap: 10px; font-size: 1.02rem; line-height: 1.4; }
+.inst-ico { width: 20px; height: 20px; vertical-align: -4px; color: #0a7cff; }
+.install-card { display: flex; gap: 20px; align-items: center; flex-wrap: wrap; }
+.install-qr { width: 132px; height: 132px; flex: 0 0 auto; background: #fff; border: 1px solid var(--line); border-radius: 10px; padding: 6px; }
+.install-qr svg, .poster-qr svg { width: 100%; height: 100%; display: block; }
+.install-card .stack { flex: 1 1 240px; }
+.copy-row { display: flex; gap: 8px; flex-wrap: wrap; align-items: center; }
+.copy-row code { background: var(--accent-soft); padding: 6px 10px; border-radius: 6px; font-size: 0.9rem; word-break: break-all; }
+
+.poster { max-width: 680px; margin: 0 auto; padding: 32px 24px; text-align: center; background: #fff; min-height: 100vh; }
+.poster h1 { font-size: 2.2rem; margin: 12px 0 8px; color: var(--accent-dark); }
+.poster-brand { display: inline-flex; gap: 10px; align-items: center; font-weight: 800; font-size: 1.4rem; color: var(--accent-dark); }
+.poster-brand .brand-mark { width: 40px; height: 40px; font-size: 1.3rem; }
+.poster-lead { font-size: 1.2rem; color: var(--muted); }
+.poster-qr { width: min(70vw, 380px); aspect-ratio: 1; margin: 20px auto; border: 6px solid var(--warm); border-radius: 18px; padding: 10px; }
+.poster-url { font-size: 1.1rem; font-weight: 600; word-break: break-all; }
+.poster-steps { text-align: left; max-width: 420px; margin: 20px auto 0; font-size: 1.15rem; display: grid; gap: 8px; }
+.poster-actions { display: flex; justify-content: flex-end; margin-bottom: 12px; }
+@media print {
+  .no-print { display: none !important; }
+  .poster { min-height: 0; padding-top: 0; }
+  body { background: #fff; }
+}
+.install-card h2 { margin: 0; }

@@ -17,5 +17,5 @@ export async function accept(form: FormData) {
   } catch (e) {
     redirect(withParam(`/invitation/${token}`, "erreur", userMessage(e) ?? "Une erreur est survenue."));
   }
-  redirect(`/app?ok=${encodeURIComponent("Bienvenue dans l'équipe!")}#r-${restaurantId}`);
+  redirect(`/installer?bienvenue=1&r=${restaurantId}`);
 }

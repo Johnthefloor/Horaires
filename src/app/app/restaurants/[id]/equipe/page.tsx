@@ -1,4 +1,7 @@
+import Link from "next/link";
+import { CopyLink } from "@/components/CopyLink";
 import { Flash, one, type SearchParams } from "@/components/Flash";
+import { installQrSvg, installUrl } from "@/lib/qr";
 import { listPendingInvitations } from "@/lib/invitations";
 import { requireSchedulerPage } from "@/lib/page-context";
 import { canManageRestaurant, isOwner } from "@/lib/permissions";
@@ -16,7 +19,8 @@ export default async function EquipePage({ params, searchParams }: { params: Pro
   const { id } = await params;
   const sp = await searchParams;
   const { ctx } = await requireSchedulerPage(id);
-  const [team, structure, pending] = await Promise.all([listTeam(ctx), getRestaurantStructure(ctx), listPendingInvitations(ctx)]);
+  const [team, structure, pending, qr] = await Promise.all([listTeam(ctx), getRestaurantStructure(ctx), listPendingInvitations(ctx), installQrSvg()]);
+  const install = installUrl();
   const full = canManageRestaurant(ctx);
   const manageable = structure.sections.filter((s) => s.canManage);
   const roleOptions = isOwner(ctx)
@@ -28,6 +32,19 @@ export default async function EquipePage({ params, searchParams }: { params: Pro
   return (
     <div className="stack">
       <Flash ok={one(sp.ok)} erreur={one(sp.erreur)} />
+
+      <section className="card install-card">
+        <div className="install-qr" aria-label="Code QR vers la page d'installation" dangerouslySetInnerHTML={{ __html: qr }} />
+        <div className="stack">
+          <h2>Installer l'app sur les cellulaires</h2>
+          <p className="muted">Les employés balaient ce code ou ouvrent le lien : la page les guide pour ajouter l'app à leur écran d'accueil (iPhone et Android). Après une invitation, elle s'affiche aussi d'elle-même.</p>
+          <div className="copy-row">
+            <code>{install}</code>
+            <CopyLink url={install} />
+            <Link className="btn secondary small" href="/installer/affiche" target="_blank">Affiche à imprimer</Link>
+          </div>
+        </div>
+      </section>
 
       <div className="table-wrap">
         <table>
