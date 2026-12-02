@@ -1,4 +1,5 @@
-# Lancer l'app et sa base PostgreSQL sur un serveur :
+# L'app, sa base PostgreSQL et Caddy (HTTPS automatique).
+# Sur le serveur, tout est préparé par deploiement/installer.sh. À la main :
 #   cp .env.example .env   (puis remplir les valeurs)
 #   docker compose up -d --build
 services:
@@ -28,5 +29,23 @@ services:
     ports:
       - "127.0.0.1:3000:3000"
 
+  caddy:
+    image: caddy:2.8.4-alpine
+    restart: unless-stopped
+    environment:
+      DOMAINE: ${DOMAINE:?Définir DOMAINE dans .env}
+    ports:
+      - "80:80"
+      - "443:443"
+      - "443:443/udp"
+    volumes:
+      - ./deploiement/Caddyfile:/etc/caddy/Caddyfile:ro
+      - caddy_data:/data
+      - caddy_config:/config
+    depends_on:
+      - app
+
 volumes:
   pgdata:
+  caddy_data:
+  caddy_config:

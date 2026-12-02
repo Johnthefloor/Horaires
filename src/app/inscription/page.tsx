@@ -1,9 +1,22 @@
 import Link from "next/link";
 import { Flash, one, type SearchParams } from "@/components/Flash";
+import { signupOpen } from "@/lib/restaurants";
 import { signUp } from "./actions";
 
 export default async function InscriptionPage({ searchParams }: { searchParams: SearchParams }) {
   const sp = await searchParams;
+  if (!(await signupOpen())) {
+    return (
+      <main className="page narrow">
+        <div className="stack">
+          <div className="brand"><span className="brand-mark">H</span>Horaires</div>
+          <h1>Inscriptions fermées</h1>
+          <p className="muted">Pour avoir accès, demandez une invitation à votre gérant. Elle arrivera par courriel ou par texto.</p>
+          <p><Link className="btn" href="/connexion">Se connecter</Link></p>
+        </div>
+      </main>
+    );
+  }
   return (
     <main className="page narrow">
       <div className="stack">

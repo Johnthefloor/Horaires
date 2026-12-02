@@ -97,6 +97,15 @@ export async function listRestaurantsForUser(userId: string) {
   return { rows, ownedOrgIds: memberships.filter((m) => m.role === "OWNER").map((m) => m.orgId) };
 }
 
+/**
+ * L'inscription publique crée une nouvelle entreprise. Sur un serveur privé, elle n'est ouverte que pour
+ * le tout premier compte, sauf si INSCRIPTION_OUVERTE=oui (ex. pour accueillir d'autres restaurateurs).
+ */
+export async function signupOpen(): Promise<boolean> {
+  if (process.env.INSCRIPTION_OUVERTE === "oui") return true;
+  return (await db.organization.count()) === 0;
+}
+
 /** Seul le propriétaire crée un restaurant. Les sections et postes par défaut sont ajoutés. */
 export async function createRestaurant(userId: string, orgId: string, name: string) {
   const membership = await db.membership.findUnique({ where: { orgId_userId: { orgId, userId } } });

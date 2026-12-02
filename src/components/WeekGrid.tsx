@@ -1,7 +1,7 @@
 "use client";
 
 import Link from "next/link";
-import { useMemo, useState, useTransition } from "react";
+import { useEffect, useMemo, useRef, useState, useTransition } from "react";
 import {
   applyTemplateAction,
   assignShiftAction,
@@ -67,6 +67,12 @@ export function WeekGrid({ week }: { week: ManagerWeek }) {
   );
   const missingRates = shifts.some((s) => s.accessId && rateOf(s.accessId) == null);
 
+  // Sur le téléphone, le panneau s'ouvre sous la liste : on le montre.
+  const panelRef = useRef<HTMLElement>(null);
+  useEffect(() => {
+    if (editor && window.matchMedia("(max-width: 759px) and (orientation: portrait)").matches) panelRef.current?.scrollIntoView({ behavior: "smooth", block: "start" });
+  }, [editor]);
+
   function act(p: Promise<ActionResult>, after?: () => void) {
     startTransition(async () => {
       const r = await p;
@@ -111,13 +117,24 @@ export function WeekGrid({ week }: { week: ManagerWeek }) {
 
       {flash && <p role={flash.kind === "error" ? "alert" : "status"} className={`flash ${flash.kind}`}>{flash.text}</p>}
 
-      {!editor && <p className="hint" style={{ margin: "0 0 8px" }}>Cliquez sur un quart pour le modifier, ou sur « + » dans une case pour en ajouter un.</p>}
+      {!editor && <p className="hint only-desktop" style={{ margin: "0 0 8px" }}>Cliquez sur un quart pour le modifier, ou sur « + » dans une case pour en ajouter un.</p>}
       <div className="grid-layout">
-        <div className="grid-scroll" aria-busy={pending}>
+        <DayList
+          week={week}
+          shifts={shifts}
+          positions={positions}
+          selected={selected}
+          dayCosts={dayCosts}
+          dayTotals={dayTotals}
+          onSelect={(id) => { setSelected(id); setEditor({ mode: "edit", shiftId: id }); }}
+          onAdd={(date) => { setSelected(null); setEditor({ mode: "new", date, accessId: null }); }}
+          onSaveNote={(d, text) => act(setDayNoteAction(rid, d, text))}
+        />
+        <div className="grid-scroll only-desktop" aria-busy={pending}>
           <div className="wg" style={{ gridTemplateColumns: "170px repeat(7, minmax(120px, 1fr)) 70px" }}>
             <div className="wg-head">Employé</div>
             {week.days.map((d) => (
-              <div key={d} className="wg-head">
+              <div key={d} className={`wg-head ${d === week.today ? "is-today" : ""} ${[0, 6].includes(weekdayOf(d)) ? "is-weekend" : ""}`}>
                 <div className="cap">{WEEKDAYS_FR[weekdayOf(d)]}</div>
                 <div className="hint">{formatDayShort(d)}</div>
               </div>
@@ -178,7 +195,7 @@ export function WeekGrid({ week }: { week: ManagerWeek }) {
         </div>
 
         {editor && (
-        <aside className="card stack grid-panel">
+        <aside className="card stack grid-panel" ref={panelRef}>
             <ShiftEditor
               key={editor.mode === "edit" ? editor.shiftId : `${editor.date}-${editor.accessId}`}
               week={week}
@@ -203,6 +220,99 @@ export function WeekGrid({ week }: { week: ManagerWeek }) {
         )}
       </div>
     </div>
+  );
+}
+
+/** Vue du gérant sur le téléphone : un jour à la fois, quarts regroupés par section. */
+function DayList(props: {
+  week: ManagerWeek;
+  shifts: Shift[];
+  positions: Map<string, { name: string; color: string; sectionId: string; sectionName: string }>;
+  selected: string | null;
+  dayTotals: number[];
+  dayCosts: number[];
+  onSelect: (id: string) => void;
+  onAdd: (date: string) => void;
+  onSaveNote: (date: string, text: string) => void;
+}) {
+  const { week } = props;
+  const initial = week.days.includes(week.today) ? week.today : week.days[0];
+  const [day, setDay] = useState(initial);
+  const i = week.days.indexOf(day);
+  const list = props.shifts.filter((s) => s.date === day).sort((a, b) => a.startMinute - b.startMinute);
+  const name = (accessId: string | null) => week.employees.find((e) => e.accessId === accessId)?.name;
+  const absent = week.employees.filter((e) => e.leaves[i]).map((e) => `${e.name} (${e.leaves[i]!.toLowerCase()})`);
+  const unavailable = week.employees
+    .filter((e) => !e.leaves[i] && e.availability[i] && !e.availability[i].day && !e.availability[i].evening)
+    .map((e) => e.name);
+  const sections = week.sections.filter((s) => list.some((sh) => sh.sectionId === s.id));
+
+  return (
+    <div className="day-list only-phone">
+      <div className="day-tabs" role="tablist" aria-label="Jour">
+        {week.days.map((d, j) => {
+          const count = props.shifts.filter((s) => s.date === d).length;
+          return (
+            <button key={d} type="button" role="tab" aria-selected={d === day} className={`day-tab ${d === day ? "on" : ""} ${d === week.today ? "is-today" : ""}`} onClick={() => setDay(d)}>
+              <span className="cap">{WEEKDAYS_FR[weekdayOf(d)].slice(0, 3)}</span>
+              <strong>{Number(d.slice(8))}</strong>
+              <span className="day-tab-count">{count || "·"}</span>
+              <span className="sr-only">{count} quarts, {formatHours(props.dayTotals[j])}</span>
+            </button>
+          );
+        })}
+      </div>
+
+      <div className="day-summary">
+        <span><strong>{formatHours(props.dayTotals[i])}</strong> prévues</span>
+        <span><strong>{formatMoney(props.dayCosts[i])}</strong> de main-d'œuvre</span>
+      </div>
+
+      <DayNoteMobile key={day} value={week.notes[day] ?? ""} onSave={(t) => props.onSaveNote(day, t)} />
+
+      {(absent.length > 0 || unavailable.length > 0) && (
+        <p className="hint" style={{ margin: 0 }}>
+          {absent.length > 0 && <>Absents : {absent.join(", ")}. </>}
+          {unavailable.length > 0 && <>Non disponibles : {unavailable.join(", ")}.</>}
+        </p>
+      )}
+
+      {list.length === 0 && <p className="muted">Aucun quart ce jour-là.</p>}
+      {sections.map((sec) => (
+        <section key={sec.id} className="stack" style={{ gap: 6 }}>
+          <h3 className="section-title" style={{ ["--sec" as string]: sec.color }}>{sec.name}</h3>
+          {list.filter((s) => s.sectionId === sec.id).map((s) => {
+            const p = props.positions.get(s.positionId);
+            return (
+              <button
+                key={s.id}
+                type="button"
+                onClick={() => props.onSelect(s.id)}
+                className={`mshift ${s.accessId ? "" : "is-open"} ${s.status === "DRAFT" ? "is-draft" : ""} ${props.selected === s.id ? "is-selected" : ""}`}
+                style={{ ["--pos" as string]: p?.color ?? "#5b6b7a" }}
+              >
+                <span className="mshift-time">{formatShiftTime(s.startMinute, s.endMinute, { endApprox: s.endApprox })}</span>
+                <span className="mshift-who">{s.accessId ? name(s.accessId) : "À combler"}</span>
+                <span className="mshift-pos">{p?.name}{s.tags.length ? ` · ${s.tags.join(", ")}` : ""}{s.status === "DRAFT" ? " · brouillon" : ""}</span>
+              </button>
+            );
+          })}
+        </section>
+      ))}
+      <button type="button" className="btn secondary" onClick={() => props.onAdd(day)}>+ Ajouter un quart</button>
+      <p className="hint" style={{ textAlign: "center", margin: 0 }}>Tournez le téléphone pour voir la semaine complète.</p>
+    </div>
+  );
+}
+
+function DayNoteMobile({ value, onSave }: { value: string; onSave: (text: string) => void }) {
+  const [text, setText] = useState(value);
+  return (
+    <label className="day-note-mobile">
+      <span className="sr-only">Note du jour</span>
+      <input type="text" value={text} placeholder="Note du jour (ex. groupe de 40 à 19 h)" maxLength={120}
+        onChange={(e) => setText(e.target.value)} onBlur={() => { if (text !== value) onSave(text); }} />
+    </label>
   );
 }
 
