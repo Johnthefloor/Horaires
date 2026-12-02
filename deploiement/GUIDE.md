@@ -34,13 +34,19 @@ les autres personnes entrent par invitation.
 
 ## 4. Courriels et textos
 
-Sans clés, les invitations sont écrites dans les journaux (`docker compose logs app`). Pour les envoyer vraiment,
-ajouter dans `/opt/horaires/.env` :
+Sans réglage, les invitations sont écrites dans les journaux (`docker compose logs app`).
 
-- `RESEND_API_KEY` et `EMAIL_FROM` (courriels, gratuit jusqu'à un certain volume);
-- `TWILIO_ACCOUNT_SID`, `TWILIO_AUTH_TOKEN`, `TWILIO_FROM` (textos, payants à l'unité).
+Courriels, le plus simple pour l'essai : un compte Gmail.
+1. Sur ce compte, activer la validation en deux étapes, puis créer un « mot de passe d'application »
+   (https://myaccount.google.com/apppasswords).
+2. Sur le serveur : `bash /opt/horaires/deploiement/configurer-courriel.sh` et répondre aux questions.
+   Le mot de passe est tapé sur le serveur seulement. Gmail permet environ 500 courriels par jour.
 
-Puis `docker compose up -d` dans `/opt/horaires`.
+Plus tard, avec un nom de domaine : Resend (`RESEND_API_KEY` et `EMAIL_FROM` dans `/opt/horaires/.env`,
+en laissant `SMTP_HOST` vide).
+
+Textos : `TWILIO_ACCOUNT_SID`, `TWILIO_AUTH_TOKEN`, `TWILIO_FROM` dans `/opt/horaires/.env` (payants à l'unité),
+puis `docker compose up -d` dans `/opt/horaires`.
 
 ## Mettre à jour
 

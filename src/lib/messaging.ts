@@ -1,5 +1,7 @@
+import nodemailer from "nodemailer";
+
 /**
- * Envoi de courriels (Resend) et de textos (Twilio).
+ * Envoi de courriels (SMTP, ex. Gmail, ou Resend) et de textos (Twilio).
  * Sans clés configurées, le message est écrit dans les journaux du serveur :
  * pratique en développement et pour l'essai.
  */
@@ -13,7 +15,32 @@ type Outbox = { emails: OutgoingEmail[]; sms: OutgoingSms[] };
 const globalOutbox = globalThis as unknown as { __outbox?: Outbox };
 export const outbox: Outbox = (globalOutbox.__outbox ??= { emails: [], sms: [] });
 
+let smtp: ReturnType<typeof nodemailer.createTransport> | null = null;
+
+function smtpTransport() {
+  if (!smtp) {
+    const port = Number(process.env.SMTP_PORT || 465);
+    smtp = nodemailer.createTransport({
+      host: process.env.SMTP_HOST,
+      port,
+      secure: port === 465,
+      auth: { user: process.env.SMTP_USER, pass: process.env.SMTP_PASSWORD },
+    });
+  }
+  return smtp;
+}
+
 export async function sendEmail(msg: OutgoingEmail): Promise<void> {
+  if (process.env.SMTP_HOST && process.env.SMTP_USER && process.env.NODE_ENV !== "test") {
+    const user = process.env.SMTP_USER;
+    await smtpTransport().sendMail({
+      from: process.env.EMAIL_FROM || `Horaires <${user}>`,
+      to: msg.to,
+      subject: msg.subject,
+      text: msg.text,
+    });
+    return;
+  }
   const key = process.env.RESEND_API_KEY;
   if (!key || process.env.NODE_ENV === "test") {
     outbox.emails.push(msg);
