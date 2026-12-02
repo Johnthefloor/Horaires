@@ -17,6 +17,12 @@ apt-get install -yq ca-certificates curl ufw unattended-upgrades openssl
 echo "== Mises à jour de sécurité automatiques"
 dpkg-reconfigure -f noninteractive unattended-upgrades
 
+echo "== Mémoire d'appoint (swap) : utile sur les petits serveurs pour préparer l'app"
+if ! swapon --show | grep -q .; then
+  fallocate -l 2G /swapfile && chmod 600 /swapfile && mkswap /swapfile >/dev/null && swapon /swapfile
+  grep -q '^/swapfile' /etc/fstab || echo '/swapfile none swap sw 0 0' >> /etc/fstab
+fi
+
 echo "== Docker"
 if ! command -v docker >/dev/null; then
   install -m 0755 -d /etc/apt/keyrings
