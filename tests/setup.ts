@@ -9,6 +9,6 @@ beforeEach(async () => {
   outbox.emails.length = 0;
   outbox.sms.length = 0;
   await db.$executeRawUnsafe(
-    'TRUNCATE "Invitation", "EmployeePosition", "ManagedSection", "RestaurantAccess", "Position", "Section", "Restaurant", "Membership", "Organization", "Session", "LoginCode", "User" CASCADE',
+    'TRUNCATE "Notification", "Request", "TemplateShift", "WeekTemplate", "DayNote", "Shift", "AvailabilityException", "WeeklyAvailability", "Invitation", "EmployeePosition", "ManagedSection", "RestaurantAccess", "Position", "Section", "Restaurant", "Membership", "Organization", "Session", "LoginCode", "User" CASCADE',
   );
 });

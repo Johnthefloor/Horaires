@@ -7,6 +7,8 @@ export function RestaurantTabs({ restaurantId, showSettings }: { restaurantId: s
   const pathname = usePathname();
   const base = `/app/restaurants/${restaurantId}`;
   const tabs = [
+    { href: `${base}/horaire`, label: "Horaire" },
+    { href: `${base}/demandes`, label: "Demandes" },
     { href: `${base}/equipe`, label: "Équipe" },
     { href: `${base}/postes`, label: "Sections et postes" },
     ...(showSettings ? [{ href: `${base}/reglages`, label: "Réglages" }] : []),

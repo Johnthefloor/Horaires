@@ -25,10 +25,9 @@ export default async function AppHome({ searchParams }: { searchParams: SearchPa
                 <span className="muted">{ROLE_LABEL[r.role]} · {r.orgName}</span>
               </div>
               <span className="spacer" />
-              {r.role === "EMPLOYEE" ? (
-                <span className="hint">Votre horaire arrive à l'étape suivante.</span>
-              ) : (
-                <Link className="btn secondary small" href={`/app/restaurants/${r.id}/equipe`}>Gérer</Link>
+              <Link className="btn secondary small" href={`/app/semaine/${r.id}`}>Horaire de l'équipe</Link>
+              {r.role !== "EMPLOYEE" && (
+                <Link className="btn small" href={`/app/restaurants/${r.id}/horaire`}>Gérer</Link>
               )}
             </li>
           ))}
