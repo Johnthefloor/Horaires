@@ -2,8 +2,8 @@ import type { MetadataRoute } from "next";
 
 export default function manifest(): MetadataRoute.Manifest {
   return {
-    name: "Horaires",
-    short_name: "Horaires",
+    name: "Brigade",
+    short_name: "Brigade",
     start_url: "/app",
     display: "standalone",
     background_color: "#f6f5f2",

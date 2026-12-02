@@ -1,4 +1,5 @@
 import Link from "next/link";
+import { Brand } from "@/components/Brand";
 import { AppNav } from "@/components/AppNav";
 import { unreadMessagesCount } from "@/lib/conversations";
 import { unreadCount } from "@/lib/notifications";
@@ -19,7 +20,7 @@ export default async function AppLayout({ children }: { children: React.ReactNod
   return (
     <>
       <header className="topbar">
-        <Link href="/app/horaire" className="brand"><span className="brand-mark">H</span>Horaires</Link>
+        <Link href="/app/horaire" className="brand"><Brand /></Link>
         <AppNav unread={unread} pendingOffers={pendingOffers} unreadMessages={unreadMessages} />
         <span className="spacer" />
         <Link href="/app/compte" className="muted" title="Mon compte et mes notifications">{user.name}</Link>

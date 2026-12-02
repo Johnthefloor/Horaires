@@ -55,7 +55,7 @@ export async function sendEmail(msg: OutgoingEmail): Promise<void> {
   if (process.env.SMTP_HOST && process.env.SMTP_USER && process.env.NODE_ENV !== "test") {
     const user = process.env.SMTP_USER;
     await smtpTransport().sendMail({
-      from: process.env.EMAIL_FROM || `Horaires <${user}>`,
+      from: process.env.EMAIL_FROM || `Brigade <${user}>`,
       to: msg.to,
       subject: msg.subject,
       text: msg.text,
@@ -72,7 +72,7 @@ export async function sendEmail(msg: OutgoingEmail): Promise<void> {
     method: "POST",
     headers: { Authorization: `Bearer ${key}`, "Content-Type": "application/json" },
     body: JSON.stringify({
-      from: process.env.EMAIL_FROM ?? "Horaires <onboarding@resend.dev>",
+      from: process.env.EMAIL_FROM ?? "Brigade <onboarding@resend.dev>",
       to: [msg.to],
       subject: msg.subject,
       text: msg.text,

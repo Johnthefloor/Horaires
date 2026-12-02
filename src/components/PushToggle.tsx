@@ -71,7 +71,7 @@ export function PushToggle({ publicKey }: { publicKey: string | null }) {
   const text: Record<State, string> = {
     loading: "Vérification…",
     unsupported: "Ce navigateur ne permet pas les notifications.",
-    "ios-install": "Sur iPhone : touchez Partager, puis « Sur l'écran d'accueil ». Ouvrez ensuite l'app Horaires depuis l'écran d'accueil et revenez ici.",
+    "ios-install": "Sur iPhone : touchez Partager, puis « Sur l'écran d'accueil ». Ouvrez ensuite l'app Brigade depuis l'écran d'accueil et revenez ici.",
     denied: "Les notifications sont bloquées pour ce site. Autorisez-les dans les réglages du navigateur.",
     off: "Les notifications ne sont pas activées sur cet appareil.",
     on: "Les notifications sont activées sur cet appareil.",

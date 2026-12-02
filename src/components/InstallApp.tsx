@@ -68,7 +68,7 @@ export function InstallApp({ next }: { next: string }) {
     return (
       <div className="card inst stack">
         <p className="inst-big">✓ L'app est installée.</p>
-        <p>Vous la trouverez sur votre écran d'accueil, avec l'icône Horaires.</p>
+        <p>Vous la trouverez sur votre écran d'accueil, avec l'icône Brigade.</p>
         <a className="btn" href={next}>Continuer</a>
       </div>
     );
@@ -94,7 +94,7 @@ export function InstallApp({ next }: { next: string }) {
         {prompt ? (
           <>
             <button type="button" className="btn inst-btn" onClick={install}>Installer l'app</button>
-            <p className="hint">Un seul toucher. L'icône Horaires apparaîtra sur votre écran d'accueil.</p>
+            <p className="hint">Un seul toucher. L'icône Brigade apparaîtra sur votre écran d'accueil.</p>
           </>
         ) : (
           <ol className="inst-steps">
@@ -119,7 +119,7 @@ export function InstallApp({ next }: { next: string }) {
           <li>Glissez vers le bas et choisissez <strong>« Sur l'écran d'accueil »</strong>.</li>
           <li>Touchez <strong>« Ajouter »</strong> en haut à droite.</li>
         </ol>
-        <p className="hint">Ensuite, ouvrez Horaires depuis votre écran d'accueil. Les notifications fonctionnent seulement ainsi sur iPhone.</p>
+        <p className="hint">Ensuite, ouvrez Brigade depuis votre écran d'accueil. Les notifications fonctionnent seulement ainsi sur iPhone.</p>
         <a href={next}>Plus tard, continuer dans le navigateur</a>
       </div>
     );

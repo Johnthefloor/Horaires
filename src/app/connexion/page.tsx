@@ -1,4 +1,5 @@
 import Link from "next/link";
+import { Brand } from "@/components/Brand";
 import { Flash, one, type SearchParams } from "@/components/Flash";
 import { formatPhone } from "@/lib/phone";
 import { signupOpen } from "@/lib/restaurants";
@@ -12,7 +13,7 @@ export default async function ConnexionPage({ searchParams }: { searchParams: Se
   return (
     <main className="page narrow">
       <div className="stack">
-        <div className="brand"><span className="brand-mark">H</span>Horaires</div>
+        <div className="brand"><Brand /></div>
         <h1>Connexion</h1>
         <Flash erreur={one(sp.erreur)} ok={one(sp.ok)} />
         {mode === "courriel" && (

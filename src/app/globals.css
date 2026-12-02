@@ -33,7 +33,9 @@ p { line-height: 1.5; }
 .topbar .btn.secondary { background: transparent; color: #fff; border-color: rgba(255, 255, 255, 0.45); }
 .brand { display: flex; align-items: center; gap: 8px; font-weight: 700; text-decoration: none; color: var(--accent-dark); }
 .topbar .brand { color: #fff; }
-.brand-mark { width: 30px; height: 30px; border-radius: 8px; background: var(--sun); color: var(--accent-dark); display: grid; place-items: center; font-size: 14px; }
+.brand-logo { flex: 0 0 auto; border-radius: 22%; display: block; }
+.topbar .brand-logo { box-shadow: 0 0 0 1.5px rgba(255, 255, 255, 0.55); }
+.brand { font-size: 1.1rem; letter-spacing: 0.01em; }
 .spacer { flex: 1 1 auto; }
 .page { max-width: 1040px; margin: 0 auto; padding: 24px 16px 64px; }
 .narrow { max-width: 440px; }
@@ -255,7 +257,6 @@ a.bigday:hover { outline: 2px solid var(--accent); }
 .poster { max-width: 680px; margin: 0 auto; padding: 32px 24px; text-align: center; background: #fff; min-height: 100vh; }
 .poster h1 { font-size: 2.2rem; margin: 12px 0 8px; color: var(--accent-dark); }
 .poster-brand { display: inline-flex; gap: 10px; align-items: center; font-weight: 800; font-size: 1.4rem; color: var(--accent-dark); }
-.poster-brand .brand-mark { width: 40px; height: 40px; font-size: 1.3rem; }
 .poster-lead { font-size: 1.2rem; color: var(--muted); }
 .poster-qr { width: min(70vw, 380px); aspect-ratio: 1; margin: 20px auto; border: 6px solid var(--warm); border-radius: 18px; padding: 10px; }
 .poster-url { font-size: 1.1rem; font-weight: 600; word-break: break-all; }

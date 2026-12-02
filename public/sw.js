@@ -1,9 +1,9 @@
-// Service worker de l'app Horaires : affiche les notifications et ouvre le bon écran au toucher.
+// Service worker de l'app Brigade : affiche les notifications et ouvre le bon écran au toucher.
 self.addEventListener("install", () => self.skipWaiting());
 self.addEventListener("activate", (event) => event.waitUntil(self.clients.claim()));
 
 self.addEventListener("push", (event) => {
-  let data = { title: "Horaires", body: "", url: "/app" };
+  let data = { title: "Brigade", body: "", url: "/app" };
   try {
     data = { ...data, ...event.data.json() };
   } catch {}

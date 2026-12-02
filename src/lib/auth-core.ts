@@ -52,7 +52,7 @@ export async function requestLoginCode(phone: string): Promise<void> {
   await db.loginCode.create({
     data: { phone, codeHash: hashToken(code), expiresAt: new Date(Date.now() + CODE_MINUTES * 60_000) },
   });
-  await sendSms({ to: phone, body: `Votre code de connexion Horaires : ${code}. Il expire dans ${CODE_MINUTES} minutes.` });
+  await sendSms({ to: phone, body: `Votre code de connexion Brigade : ${code}. Il expire dans ${CODE_MINUTES} minutes.` });
 }
 
 export async function verifyLoginCode(phone: string, code: string) {

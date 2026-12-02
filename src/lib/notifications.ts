@@ -58,12 +58,12 @@ export async function notify(userIds: string[], text: string, link?: string, cat
   const pref = (userId: string) => prefs.find((p) => p.userId === userId) ?? DEFAULT_PREFS[category];
 
   const pushTo = users.filter((u) => pref(u.id).push).map((u) => u.id);
-  await sendPush(pushTo, { title: "Horaires", body: text, url: link });
+  await sendPush(pushTo, { title: "Brigade", body: text, url: link });
 
   for (const u of users) {
     if (!u.email || !pref(u.id).email) continue;
     try {
-      await sendEmail({ to: u.email, subject: "Horaires : " + text.slice(0, 70), text: link ? `${text}\n\n${appUrl()}${link}` : text });
+      await sendEmail({ to: u.email, subject: "Brigade : " + text.slice(0, 70), text: link ? `${text}\n\n${appUrl()}${link}` : text });
     } catch (e) {
       console.error("Courriel non envoyé", e);
     }
