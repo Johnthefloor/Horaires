@@ -30,6 +30,30 @@ function smtpTransport() {
   return smtp;
 }
 
+/** Un message n'a pas pu partir. Le texte est montrable au gérant (aucun secret). */
+export class DeliveryError extends Error {}
+
+/** Vrai si un service de courriel réel est branché (Brevo, SMTP ou Resend). */
+export function emailConfigured(): boolean {
+  return Boolean(process.env.BREVO_API_KEY || (process.env.SMTP_HOST && process.env.SMTP_USER) || process.env.RESEND_API_KEY);
+}
+
+/** Vrai si les textos partent vraiment (Twilio branché). */
+export function smsConfigured(): boolean {
+  return Boolean(process.env.TWILIO_ACCOUNT_SID && process.env.TWILIO_AUTH_TOKEN && process.env.TWILIO_FROM);
+}
+
+/** Lit la raison d'un refus dans la réponse d'un service (Brevo, Resend, Twilio). */
+async function refusalReason(res: Response): Promise<string> {
+  const body = await res.text().catch(() => "");
+  try {
+    const j = JSON.parse(body) as { code?: string | number; message?: string };
+    return [j.code, j.message].filter(Boolean).join(" : ") || `code ${res.status}`;
+  } catch {
+    return body.slice(0, 200) || `code ${res.status}`;
+  }
+}
+
 /** « Nom <adresse> » -> { name, email } */
 export function parseSender(from: string): { name?: string; email: string } {
   const m = from.match(/^\s*(.*?)\s*<([^>]+)>\s*$/);
@@ -40,6 +64,7 @@ export async function sendEmail(msg: OutgoingEmail): Promise<void> {
   const brevo = process.env.BREVO_API_KEY;
   if (brevo && process.env.NODE_ENV !== "test") {
     const res = await fetch("https://api.brevo.com/v3/smtp/email", {
+      signal: AbortSignal.timeout(15_000),
       method: "POST",
       headers: { "api-key": brevo, "Content-Type": "application/json", Accept: "application/json" },
       body: JSON.stringify({
@@ -49,17 +74,28 @@ export async function sendEmail(msg: OutgoingEmail): Promise<void> {
         textContent: msg.text,
       }),
     });
-    if (!res.ok) throw new Error(`Échec d'envoi du courriel (${res.status})`);
+    if (!res.ok) {
+      const reason = await refusalReason(res);
+      console.error(`[courriel] Brevo a refusé l'envoi à ${msg.to} (HTTP ${res.status}) : ${reason}`);
+      throw new DeliveryError(`Brevo a refusé le courriel (${reason}).`);
+    }
+    const sent = (await res.json().catch(() => ({}))) as { messageId?: string };
+    console.info(`[courriel] accepté par Brevo pour ${msg.to} : ${msg.subject} (${sent.messageId ?? "sans identifiant"})`);
     return;
   }
   if (process.env.SMTP_HOST && process.env.SMTP_USER && process.env.NODE_ENV !== "test") {
     const user = process.env.SMTP_USER;
-    await smtpTransport().sendMail({
-      from: process.env.EMAIL_FROM || `Brigade <${user}>`,
-      to: msg.to,
-      subject: msg.subject,
-      text: msg.text,
-    });
+    try {
+      await smtpTransport().sendMail({
+        from: process.env.EMAIL_FROM || `Brigade <${user}>`,
+        to: msg.to,
+        subject: msg.subject,
+        text: msg.text,
+      });
+    } catch (e) {
+      console.error(`[courriel] le serveur SMTP a refusé l'envoi à ${msg.to} :`, e);
+      throw new DeliveryError(`Le serveur de courriel a refusé l'envoi (${e instanceof Error ? e.message : "erreur inconnue"}).`);
+    }
     return;
   }
   const key = process.env.RESEND_API_KEY;
@@ -78,7 +114,11 @@ export async function sendEmail(msg: OutgoingEmail): Promise<void> {
       text: msg.text,
     }),
   });
-  if (!res.ok) throw new Error(`Échec d'envoi du courriel (${res.status})`);
+  if (!res.ok) {
+    const reason = await refusalReason(res);
+    console.error(`[courriel] Resend a refusé l'envoi à ${msg.to} (HTTP ${res.status}) : ${reason}`);
+    throw new DeliveryError(`Le service de courriel a refusé l'envoi (${reason}).`);
+  }
 }
 
 export async function sendSms(msg: OutgoingSms): Promise<void> {
@@ -98,5 +138,9 @@ export async function sendSms(msg: OutgoingSms): Promise<void> {
     },
     body: new URLSearchParams({ To: msg.to, From: from, Body: msg.body }),
   });
-  if (!res.ok) throw new Error(`Échec d'envoi du texto (${res.status})`);
+  if (!res.ok) {
+    const reason = await refusalReason(res);
+    console.error(`[texto] Twilio a refusé l'envoi à ${msg.to} (HTTP ${res.status}) : ${reason}`);
+    throw new DeliveryError(`Le texto n'a pas pu partir (${reason}).`);
+  }
 }

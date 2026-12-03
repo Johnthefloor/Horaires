@@ -3,10 +3,11 @@ import { redirect } from "next/navigation";
 import { AuthError } from "./auth-core";
 import { ForbiddenError } from "./permissions";
 import { ValidationError } from "./restaurants";
+import { DeliveryError } from "./messaging";
 
 /** Message d'erreur montrable à l'utilisateur, ou null pour une erreur imprévue. */
 export function userMessage(e: unknown): string | null {
-  if (e instanceof ValidationError || e instanceof ForbiddenError || e instanceof AuthError) return e.message;
+  if (e instanceof ValidationError || e instanceof ForbiddenError || e instanceof AuthError || e instanceof DeliveryError) return e.message;
   return null;
 }
 

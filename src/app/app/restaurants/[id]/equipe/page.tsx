@@ -1,4 +1,6 @@
 import Link from "next/link";
+import { cookies } from "next/headers";
+import { INVITE_LINK_COOKIE, readInviteLink } from "@/lib/invite-link";
 import { CopyLink } from "@/components/CopyLink";
 import { Flash, one, type SearchParams } from "@/components/Flash";
 import { installQrSvg, installUrl } from "@/lib/qr";
@@ -7,7 +9,7 @@ import { requireSchedulerPage } from "@/lib/page-context";
 import { canManageRestaurant, isOwner } from "@/lib/permissions";
 import { formatPhone } from "@/lib/phone";
 import { getRestaurantStructure, listTeam } from "@/lib/restaurants";
-import { inviteMember, reactivateMember, removeInvitation, saveInvitation, saveMember, saveMemberContact } from "../actions";
+import { inviteLink, inviteMember, reactivateMember, removeInvitation, saveInvitation, saveMember, saveMemberContact, testEmail } from "../actions";
 
 const ROLE_LABEL = { MANAGER: "Gérant", SECTION_LEAD: "Responsable de section", EMPLOYEE: "Employé" } as const;
 
@@ -23,6 +25,7 @@ export default async function EquipePage({ params, searchParams }: { params: Pro
   // Les personnes retirées restent dans la liste (rien n'est effacé), après les membres actifs.
   const team = [...allTeam.filter((m) => m.active), ...allTeam.filter((m) => !m.active)];
   const install = installUrl();
+  const lastLink = readInviteLink((await cookies()).get(INVITE_LINK_COOKIE)?.value);
   const full = canManageRestaurant(ctx);
   const manageable = structure.sections.filter((s) => s.canManage);
   const roleOptions = isOwner(ctx)
@@ -34,6 +37,17 @@ export default async function EquipePage({ params, searchParams }: { params: Pro
   return (
     <div className="stack">
       <Flash ok={one(sp.ok)} erreur={one(sp.erreur)} />
+
+      {lastLink && (
+        <section className="card stack" style={{ gap: 8 }}>
+          <strong>Lien d'invitation de {lastLink.name}</strong>
+          <p className="hint" style={{ margin: 0 }}>Vous pouvez aussi l'envoyer vous-même par texto ou Messenger. Il est personnel : ne l'envoyez qu'à cette personne.</p>
+          <div className="row">
+            <input type="text" readOnly value={lastLink.url} style={{ flex: 1, minWidth: 0 }} aria-label="Lien d'invitation" />
+            <CopyLink url={lastLink.url} />
+          </div>
+        </section>
+      )}
 
       <section className="card install-card">
         <div className="install-qr" aria-label="Code QR vers la page d'installation" dangerouslySetInnerHTML={{ __html: qr }} />
@@ -135,7 +149,7 @@ export default async function EquipePage({ params, searchParams }: { params: Pro
                   {inv.expiresAt < new Date() ? <span className="chip">Expirée</span> : <span className="hint">Expire le {inv.expiresAt.toLocaleDateString("fr-CA")}</span>}
                 </div>
                 <details>
-                  <summary>Corriger ou renvoyer</summary>
+                  <summary>Corriger, renvoyer ou copier le lien</summary>
                   <form action={saveInvitation} className="stack" style={{ marginTop: 8, maxWidth: 520 }}>
                     <input type="hidden" name="restaurantId" value={id} />
                     <input type="hidden" name="invitationId" value={inv.id} />
@@ -159,6 +173,12 @@ export default async function EquipePage({ params, searchParams }: { params: Pro
                     <div className="row">
                       <button className="btn small" type="submit">Corriger et renvoyer</button>
                     </div>
+                  </form>
+                  <form action={inviteLink} style={{ marginTop: 8 }}>
+                    <input type="hidden" name="restaurantId" value={id} />
+                    <input type="hidden" name="invitationId" value={inv.id} />
+                    <button className="btn secondary small" type="submit">Obtenir le lien à envoyer moi-même</button>
+                    <p className="hint">Pour l'envoyer par texto ou Messenger si le courriel n'arrive pas. L'ancien lien ne fonctionne plus.</p>
                   </form>
                   <form action={removeInvitation} style={{ marginTop: 8 }}>
                     <input type="hidden" name="restaurantId" value={id} />
@@ -210,6 +230,15 @@ export default async function EquipePage({ params, searchParams }: { params: Pro
         <label style={{ maxWidth: 220 }}>Taux horaire ($, optionnel)<input type="text" name="hourlyRate" inputMode="decimal" placeholder="17,50" /></label>
         <button className="btn" type="submit">Envoyer l'invitation</button>
       </form>
+
+      <details>
+        <summary>Un courriel n'arrive pas?</summary>
+        <form action={testEmail} className="stack" style={{ marginTop: 8, maxWidth: 520 }}>
+          <input type="hidden" name="restaurantId" value={id} />
+          <p className="hint" style={{ margin: 0 }}>Envoyez-vous un courriel d'essai : l'app affiche la réponse exacte du service d'envoi. Pensez aussi à regarder dans les indésirables.</p>
+          <div className="row"><button className="btn secondary small" type="submit">M'envoyer un courriel d'essai</button></div>
+        </form>
+      </details>
     </div>
   );
 }
