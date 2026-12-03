@@ -2,7 +2,10 @@
 
 import type { EmployeeVisibility, RestaurantRole } from "@prisma/client";
 import { revalidatePath } from "next/cache";
-import { cancelInvitation, createInvitation, updateInvitation } from "@/lib/invitations";
+import { cookies } from "next/headers";
+import { cancelInvitation, createInvitation, newInvitationLink, updateInvitation, type InvitationDelivery } from "@/lib/invitations";
+import { DeliveryError, emailConfigured, sendEmail } from "@/lib/messaging";
+import { INVITE_LINK_COOKIE } from "@/lib/invite-link";
 import { requireRestaurantContext } from "@/lib/permissions";
 import {
   createPosition,
@@ -31,7 +34,8 @@ export async function inviteMember(form: FormData) {
   const role = str(form, "role") as RestaurantRole;
   await runAndRedirect(`${base}/equipe`, "Invitation envoyée.", async () => {
     if (!ROLES.includes(role)) throw new Error("Rôle invalide");
-    await createInvitation(ctx, {
+    const name = str(form, "name");
+    const { url, delivery } = await createInvitation(ctx, {
       name: str(form, "name"),
       email: str(form, "email"),
       phone: str(form, "phone"),
@@ -41,7 +45,26 @@ export async function inviteMember(form: FormData) {
       hourlyRateCents: centsFromInput(str(form, "hourlyRate")),
     });
     revalidatePath(`${base}/equipe`);
+    return await afterInvite(base, name, url, delivery);
   });
+}
+
+/**
+ * Garde le lien d'invitation quelques minutes pour que le gérant puisse le copier,
+ * et dit clairement ce qui est parti. Si rien n'est parti, le message s'affiche en erreur.
+ */
+async function afterInvite(base: string, name: string, url: string, delivery: InvitationDelivery): Promise<string> {
+  (await cookies()).set(INVITE_LINK_COOKIE, JSON.stringify({ name: name.trim(), url }), {
+    httpOnly: true,
+    sameSite: "lax",
+    secure: process.env.NODE_ENV === "production",
+    path: `${base}/equipe`,
+    maxAge: 15 * 60,
+  });
+  if (!delivery.sent) {
+    throw new DeliveryError(`Invitation créée, mais rien n'est parti. ${delivery.summary} Copiez le lien ci-dessous et envoyez-le vous-même (texto, Messenger).`);
+  }
+  return `Invitation envoyée. ${delivery.summary}`;
 }
 
 export async function saveMember(form: FormData) {
@@ -67,7 +90,8 @@ export async function saveMemberContact(form: FormData) {
 export async function saveInvitation(form: FormData) {
   const { ctx, base } = await ctxFor(form);
   await runAndRedirect(`${base}/equipe`, "Invitation corrigée et renvoyée.", async () => {
-    await updateInvitation(ctx, str(form, "invitationId"), {
+    const name = str(form, "name");
+    const { url, delivery } = await updateInvitation(ctx, str(form, "invitationId"), {
       name: str(form, "name"),
       email: str(form, "email"),
       phone: str(form, "phone"),
@@ -75,6 +99,45 @@ export async function saveInvitation(form: FormData) {
       hourlyRateCents: centsFromInput(str(form, "hourlyRate")),
     });
     revalidatePath(`${base}/equipe`);
+    return await afterInvite(base, name, url, delivery);
+  });
+}
+
+/** Nouveau lien d'invitation à copier, sans rien envoyer. */
+export async function inviteLink(form: FormData) {
+  const { ctx, base } = await ctxFor(form);
+  await runAndRedirect(`${base}/equipe`, "Nouveau lien prêt. L'ancien lien ne fonctionne plus.", async () => {
+    const { name, url } = await newInvitationLink(ctx, str(form, "invitationId"));
+    (await cookies()).set(INVITE_LINK_COOKIE, JSON.stringify({ name, url }), {
+      httpOnly: true,
+      sameSite: "lax",
+      secure: process.env.NODE_ENV === "production",
+      path: `${base}/equipe`,
+      maxAge: 15 * 60,
+    });
+    revalidatePath(`${base}/equipe`);
+  });
+}
+
+/** Envoie un courriel d'essai à la personne connectée et montre la réponse exacte du service. */
+export async function testEmail(form: FormData) {
+  const user = await requireUser();
+  const { base } = await ctxFor(form);
+  await runAndRedirect(`${base}/equipe`, "", async () => {
+    if (!user.email) throw new DeliveryError("Votre compte n'a pas de courriel. Ajoutez-en un dans Mon compte.");
+    if (!emailConfigured()) throw new DeliveryError("Le courriel n'est pas branché sur le serveur (aucune clé Brevo).");
+    try {
+      await sendEmail({
+        to: user.email,
+        subject: "Brigade : courriel d'essai",
+        text: "Ce courriel d'essai confirme que Brigade peut vous écrire. Si vous l'avez trouvé dans les indésirables, marquez-le « Pas un spam ».",
+      });
+    } catch (e) {
+      if (e instanceof DeliveryError) throw e;
+      console.error("[courriel] essai impossible :", e);
+      throw new DeliveryError("Le service de courriel est injoignable depuis le serveur.");
+    }
+    return `Courriel d'essai accepté par le service d'envoi, pour ${user.email}. S'il n'arrive pas d'ici 5 minutes, regardez dans les indésirables.`;
   });
 }
 

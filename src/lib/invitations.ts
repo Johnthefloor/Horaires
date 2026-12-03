@@ -3,7 +3,7 @@ import { db } from "./db";
 import { hashPassword } from "./auth-core";
 import { hashToken, newToken } from "./crypto";
 import { normalizeEmail } from "./email";
-import { sendEmail, sendSms } from "./messaging";
+import { DeliveryError, emailConfigured, sendEmail, sendSms, smsConfigured } from "./messaging";
 import { normalizePhone } from "./phone";
 import { ForbiddenError, canInvite, type RestaurantContext } from "./permissions";
 import { ValidationError } from "./restaurants";
@@ -75,11 +75,71 @@ export async function createInvitation(ctx: RestaurantContext, input: Invitation
 
   const url = `${appUrl()}/invitation/${token}`;
   const text = `${inviter.name} vous invite à rejoindre l'horaire de ${restaurant.name}. Ouvrez ce lien pour créer votre accès : ${url}`;
-  if (email) await sendEmail({ to: email, subject: `Invitation : horaire de ${restaurant.name}`, text });
-  if (phone) await sendSms({ to: phone, body: text });
+  const delivery = await deliverInvitation({ email, phone, subject: `Invitation : horaire de ${restaurant.name}`, text });
   const roleWord = { MANAGER: "gérant", SECTION_LEAD: "responsable de section", EMPLOYEE: "employé" }[input.role];
-  await audit(ctx, "team.invite", `a invité ${name} comme ${roleWord}`, { email, phone, role: input.role, positions: positions.map((p) => p.name) });
-  return { invitation, url };
+  await audit(ctx, "team.invite", `a invité ${name} comme ${roleWord}`, { email, phone, role: input.role, positions: positions.map((p) => p.name), envoi: delivery.summary });
+  return { invitation, url, delivery };
+}
+
+export type InvitationDelivery = {
+  /** Au moins un message est vraiment parti (accepté par Brevo ou Twilio). */
+  sent: boolean;
+  /** Phrase à montrer au gérant : ce qui est parti, ce qui n'est pas parti et pourquoi. */
+  summary: string;
+};
+
+/**
+ * Envoie l'invitation par courriel et/ou texto sans jamais perdre l'invitation :
+ * si un envoi échoue, on le dit au gérant, qui peut copier le lien et l'envoyer lui-même.
+ */
+async function deliverInvitation(m: { email: string | null; phone: string | null; subject: string; text: string }): Promise<InvitationDelivery> {
+  const ok: string[] = [];
+  const problems: string[] = [];
+  const test = process.env.NODE_ENV === "test";
+  if (m.email) {
+    if (!emailConfigured() && !test) problems.push("le courriel n'est pas branché sur le serveur");
+    else {
+      try {
+        await sendEmail({ to: m.email, subject: m.subject, text: m.text });
+        ok.push(`courriel envoyé à ${m.email}`);
+      } catch (e) {
+        if (!(e instanceof DeliveryError)) console.error(`[courriel] envoi impossible à ${m.email} :`, e);
+        problems.push(e instanceof DeliveryError ? `courriel non envoyé à ${m.email} : ${e.message}` : `courriel non envoyé à ${m.email} (service injoignable)`);
+      }
+    }
+  }
+  if (m.phone) {
+    if (!smsConfigured() && !test) {
+      // Les textos ne sont pas encore branchés : on garde une trace, mais rien ne part.
+      await sendSms({ to: m.phone, body: m.text }).catch(() => {});
+      problems.push("les textos ne sont pas encore branchés, aucun texto n'est parti");
+    } else {
+      try {
+        await sendSms({ to: m.phone, body: m.text });
+        ok.push("texto envoyé");
+      } catch (e) {
+        problems.push(e instanceof DeliveryError ? e.message : "texto non envoyé (service injoignable)");
+      }
+    }
+  }
+  const parts = [...ok, ...problems];
+  const summary = parts.join("; ");
+  return { sent: ok.length > 0, summary: summary.charAt(0).toUpperCase() + summary.slice(1) + "." };
+}
+
+/**
+ * Donne un nouveau lien pour une invitation en attente, sans rien envoyer :
+ * le gérant le copie et l'envoie lui-même (texto, Messenger). L'ancien lien cesse de marcher.
+ */
+export async function newInvitationLink(ctx: RestaurantContext, invitationId: string) {
+  const inv = await pendingInvitationFor(ctx, invitationId);
+  const token = newToken();
+  await db.invitation.update({
+    where: { id: inv.id },
+    data: { tokenHash: hashToken(token), expiresAt: new Date(Date.now() + INVITE_DAYS * 86_400_000) },
+  });
+  await audit(ctx, "team.invite.link", `a pris un nouveau lien d'invitation pour ${inv.name}`, { email: inv.email, phone: inv.phone });
+  return { name: inv.name, url: `${appUrl()}/invitation/${token}` };
 }
 
 export async function findPendingInvitation(token: string) {
@@ -183,7 +243,7 @@ export async function updateInvitation(
   input: { name: string; email?: string; phone?: string; positionIds?: string[]; hourlyRateCents?: number | null },
 ) {
   const old = await pendingInvitationFor(ctx, invitationId);
-  const { invitation, url } = await createInvitation(ctx, {
+  const { invitation, url, delivery } = await createInvitation(ctx, {
     name: input.name,
     email: input.email,
     phone: input.phone,
@@ -193,7 +253,7 @@ export async function updateInvitation(
     hourlyRateCents: input.hourlyRateCents === undefined ? old.hourlyRateCents : input.hourlyRateCents,
   });
   await db.invitation.delete({ where: { id: old.id } });
-  return { invitation, url };
+  return { invitation, url, delivery };
 }
 
 /** Annule une invitation en attente : son lien ne fonctionne plus. */

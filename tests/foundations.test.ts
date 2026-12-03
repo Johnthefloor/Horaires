@@ -1,7 +1,7 @@
 import { describe, expect, it } from "vitest";
 import { db } from "@/lib/db";
 import { AuthError, requestLoginCode, verifyLoginCode, verifyPasswordLogin } from "@/lib/auth-core";
-import { acceptInvitation, createInvitation } from "@/lib/invitations";
+import { acceptInvitation, createInvitation, findPendingInvitation, newInvitationLink } from "@/lib/invitations";
 import { outbox } from "@/lib/messaging";
 import { ForbiddenError, loadRestaurantContext, requireRestaurantContext } from "@/lib/permissions";
 import {
@@ -105,6 +105,25 @@ describe("invitations", () => {
     expect(outbox.emails[0].to).toBe("julie@test.ca");
     expect(outbox.sms[0].to).toBe("+15145551234");
     expect(outbox.sms[0].body).toContain(url);
+  });
+
+  it("dit au gérant ce qui est parti", async () => {
+    const { ownerCtx } = await setupOwner();
+    const { delivery } = await createInvitation(ownerCtx, { name: "Julie", email: "julie@test.ca", role: "EMPLOYEE" });
+    expect(delivery.sent).toBe(true);
+    expect(delivery.summary).toContain("julie@test.ca");
+  });
+
+  it("donne un nouveau lien à copier et désactive l'ancien", async () => {
+    const { ownerCtx } = await setupOwner();
+    const { invitation, url } = await createInvitation(ownerCtx, { name: "Julie", email: "julie@test.ca", role: "EMPLOYEE" });
+    const sentBefore = outbox.emails.length;
+    const fresh = await newInvitationLink(ownerCtx, invitation.id);
+    expect(fresh.name).toBe("Julie");
+    expect(outbox.emails.length).toBe(sentBefore);
+    expect(await findPendingInvitation(tokenFromUrl(url))).toBeNull();
+    expect(await findPendingInvitation(tokenFromUrl(fresh.url))).not.toBeNull();
+    await acceptInvitation(tokenFromUrl(fresh.url), { password: "motdepasse1" });
   });
 
   it("exige un courriel ou un cellulaire valide", async () => {
